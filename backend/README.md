@@ -6,6 +6,12 @@ The backend follows the official CRM runtime: Node.js ES modules, Express 5.2.1,
 
 Install Node.js 24 LTS and a local MySQL-compatible database (MariaDB or MySQL). In your local DB tool, create a new database named `vsph_portal_local` and a separate database account with permissions limited to that database. Do not use the CRM database or its account.
 
+From the portal backend folder, install the locked dependencies first:
+
+```powershell
+npm ci
+```
+
 If Docker Desktop is already available, this optional PowerShell sequence creates an isolated loopback-only MariaDB container instead of using a locally installed DB server. Run it only once; use a new container name if the name already exists.
 
 ```powershell
@@ -21,7 +27,6 @@ Wait for the local container to report healthy. Keep this shell for the build, m
 
 In the portal's backend folder:
 ```powershell
-npm ci
 Copy-Item .env.example .env
 notepad .env
 ```
@@ -40,7 +45,7 @@ npm start
 
 The operator command prompts twice for a private password (minimum 15 characters); the password is not a command-line argument. There are no automatic accounts or default passwords. In a separate terminal from the frontend folder, run `npm ci` and `npm run dev`; open **http://localhost:5173/login**.
 
-To add a normal user, open another terminal in backend:
+To add a normal user, open another terminal in backend with the same private PORTAL_* environment values (re-export them, or save them in the ignored backend/.env). The Docker shell variables are not automatically inherited by other terminals:
 ```powershell
 npm run operator -- create learner@example.test user
 npm run operator -- grant learner@example.test lms
