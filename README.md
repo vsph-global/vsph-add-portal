@@ -1,8 +1,12 @@
 # VSPH App Portal
 
-A VSPH-branded application portal sign-in UI, based on the original VSPH Leads design system and brand artwork.
+A standalone VSPH-branded application portal: one sign-in, server-checked access to assigned applications, and a permission-aware launcher. Its frontend preserves the reviewed VSPH Leads design system and local brand assets. The backend follows the CRM stack (Node.js/Express, Prisma and MySQL-compatible persistence), with a separate portal database.
 
 ## Run locally
+
+Set up an isolated local MySQL-compatible portal database and start the backend using the [backend setup guide](backend/README.md). Create a portal account using the operator command; there is no default account or password.
+
+In a second terminal:
 
 ```powershell
 cd frontend
@@ -10,26 +14,23 @@ npm ci
 npm run dev
 ```
 
-Open **http://localhost:5173/login** (or add `/login` to the local address printed by Vite). The root path and `/login/` replace to the canonical `/login`; direct visits and reload work. Unsupported paths show a not-found page. No login query/return-to contract exists, so unsupported URL context is discarded, never followed. Production ingress is not configured by this prototype; a future host must support the static SPA entry for `/login`.
+Open **http://localhost:5173/login**. The root and /login/ redirect to the canonical sign-in; the authenticated /apps route lists only the applications the server authorizes. Vite proxies /portal-api to the backend on loopback port 8000. No production ingress is configured by this branch.
 
 ```powershell
 npm run typecheck
 npm run build
-npm run preview
 ```
 
-The styling uses the original brand tokens and local VSPH SVG wordmark and mark (favicon). An original locally bundled transparent WebP illustration occupies the compact signed-out visual area without revealing app entitlements. No remote fonts or third-party scripts are used.
+## Access model
 
-## Current boundary
+Every role uses the same sign-in. Super admins have access to all enabled registered applications. The admin role is reserved, with no automatic access. Normal users and admins see only explicitly assigned enabled apps; an account can have no assignments. Each launch is rechecked by the backend. CRM and LMS keep their existing authentication and independently enforce their own access rules. This is not SSO, a CRM/LMS rewrite, or a production deployment.
 
-This branch is **a sign-in design preview, not an authentication implementation**. The email/password fields illustrate the interaction; the form never submits, reads or persists values, never creates a session, and clears both fields after local feedback. No Google OAuth, account registration, SSO or production app redirects are simulated. Do not enter real credentials. The Remember me control is local and ephemeral; it does not persist a session or credential. The eventual backend must implement an approved session-duration contract. Public sign-in intentionally does not reveal which apps an account could access. Terms and Privacy Policy are unlinked plain footer text until their approved destination pages exist. Actual identity and app access must be integrated separately and verified server-side before deployment.
+The frontend does not persist passwords or session tokens in browser storage. Remember me uses a server-enforced expiry. VSPH Terms and Privacy Policy remain unlinked footer text until their approved destinations are available.
 
-## Browser acceptance
+## Verification
 
-After building, install Python Playwright and Chromium once (`python -m pip install playwright`, `python -m playwright install chromium`), then run:
+Follow the isolated backend migration/HTTP test instructions in [backend/README.md](backend/README.md). The browser acceptance test uses that backend and four disposable example.invalid fixture accounts with a generated password; never point it at real customer data. Install Python Playwright and Chromium, build the frontend, and run `python tests/portal_browser.py` from frontend after starting the synthetic backend. It verifies the real shared login, role filtering, launch policy, logout, keyboard and responsive signed-out UI. The GitHub workflow repeats the isolated MariaDB/backend/frontend/browser checks and dependency audit.
 
-```powershell
-python tests/portal_browser.py
-```
+## Engineering
 
-The test serves only the local built files, checks the canonical login route, root/slash aliases, direct reload and unknown-route recovery, desktop/mobile layout, logo and favicon, 3:1 field-boundary contrast, keyboard focus, compensated squircle corners and circular fallback, enabled pointer hover/press and reduced motion, field-specific inline validation driven by native validity flags, correction timing, 16px input text and accessible password visibility. It also confirms there is no network submission, browser session or storage activity.
+See [AGENTS.md](AGENTS.md), [ENGINEERING.md](ENGINEERING.md), [state](STATE.md), the [auth/access contract](docs/08_AUTH_ACCESS_CONTRACT.md) and [ticket tracker](docs/tickets/README.md).

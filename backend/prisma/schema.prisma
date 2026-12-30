@@ -1,0 +1,62 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum Role {
+  superadmin
+  admin
+  user
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  email          String    @unique @db.VarChar(254)
+  passwordHash   String    @db.VarChar(255)
+  role           Role      @default(user)
+  active         Boolean   @default(true)
+  sessionVersion Int       @default(1)
+  grants         Grant[]
+  sessions       Session[]
+  @@map("portal_users")
+}
+
+model Application {
+  key       String @id @db.VarChar(64)
+  name      String @db.VarChar(80)
+  enabled   Boolean @default(true)
+  grants    Grant[]
+  @@map("portal_applications")
+}
+
+model Grant {
+  userId Int
+  appKey String @db.VarChar(64)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  app Application @relation(fields: [appKey], references: [key], onDelete: Cascade)
+  @@id([userId, appKey])
+  @@index([appKey])
+  @@map("portal_grants")
+}
+
+model Session {
+  digest String @id @db.Char(64)
+  userId Int
+  userVersion Int
+  expiresAt DateTime @db.DateTime(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("portal_sessions")
+}
+
+model LoginWindow {
+  digest String @id @db.Char(64)
+  bucket Int
+  attempts Int
+  @@index([bucket])
+  @@map("portal_login_windows")
+}

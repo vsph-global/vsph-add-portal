@@ -1,14 +1,17 @@
 # Architecture — Portal boundaries
 
-Initial structure: lightweight Vite React frontend carrying design assets and login interface. No backend or common authentication is selected here.
-
-Proposed flow:
+The portal is a separately hosted application: Vite React frontend and portal-owned authentication/authorization backend (Node.js/Express/Prisma/MySQL-compatible MariaDB; implementation in progress).
 
 ~~~text
-Browser -> Portal sign-in -> approved identity/session boundary
-                          -> trusted app-grant policy
-                          -> allowed app metadata / launch link
-                          -> CRM or LMS (independent auth and permission checks)
+Browser -> shared /login -> Portal identity verification
+                           -> scoped server-side session
+           authenticated -> trusted active role/app-grant evaluator
+                           -> authorized display-safe app metadata
+                           -> portal launch endpoint (same policy)
+                           -> fixed CRM/LMS entry URL
+                           -> product independently enforces auth and resource access
 ~~~
 
-Trusted boundary holds session and policy; not client state. Portal only presents permitted destinations; its own grants do not automatically grant product access. Preview is isolated presentation with no real identities, credentials, tokens, API calls or elevated privileges. Use explicit release approvals. See [TRD](04_TRD.md), [Security](12_SECURITY.md), [Decisions](14_DECISIONS.md).
+The portal central authority owns its accounts, roles, registered apps, assignments and session state. Product users, tokens, databases, and direct route access remain separate. No role decision on client; superadmin access to portal links is not product superadmin access. Admin reserved; no implicit elevation. Default deny with zero grants supported. Unknown/disabled products are not launchable; known active products use registered destinations only. Browser preview remains non-authenticating until connected to verified backend. No production changes without approval.
+
+See [contract](08_AUTH_ACCESS_CONTRACT.md), [Security](12_SECURITY.md), [Decisions](14_DECISIONS.md).

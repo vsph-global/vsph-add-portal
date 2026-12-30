@@ -21,7 +21,7 @@ An authenticated application launcher distinct from the VSPH CRM and LMS. Do not
 | Test/release | [Evaluation](docs/11_EVALUATION.md), [operations](docs/13_OPERATIONS.md), affected ticket |
 | Planning/handoff | [TCT tracker](docs/tickets/README.md), [parallel rules](docs/tickets/PARALLEL.md), [STATE](STATE.md) |
 
-Code map: initial frontend/ React/Vite/TypeScript, aligned with Leads. Read manifests before running commands. Identity/server paths will be selected only after agreement.
+Code map: frontend/ React/Vite/TypeScript; Node.js ESM/Express/Prisma backend and portal-owned MySQL-compatible database in directed development. Read actual manifests and [auth/access contract](docs/08_AUTH_ACCESS_CONTRACT.md) before running commands.
 
 ## Skill routing
 
@@ -35,12 +35,12 @@ The vendored .agents library is imported from official VSPH Leads commit [99335d
 | Implement approved scope | 09-engineering/implement | 10-testing/tdd |
 | Multiple approved work items | 09-engineering/implement-spec | 09-engineering/writing-plans |
 | Improve architecture (scoped) | 08-architecture/improve-codebase-architecture | 08-architecture/codebase-design |
-| Python contracts / code | 07-backend/python-type-safety | 07-backend/python-code-style |
-| Jobs / concurrency | 07-backend/python-background-jobs | 07-backend/async-python-patterns, 07-backend/python-resilience |
+| Portal backend contracts / code | 07-backend/nodejs-backend-patterns | 07-backend/api-design-principles |
+| Jobs / concurrency | 07-backend/nodejs-backend-patterns | 07-backend/error-handling-patterns |
 | API | 07-backend/api-design-principles | 20-documentation/openapi-spec-generation |
-| DB migration | 14-database/database-migration | 07-backend/python-resource-management |
+| DB migration | 14-database/database-migration | 07-backend/nodejs-backend-patterns |
 | Debug | 11-debugging/diagnosing-bugs | 11-debugging/systematic-debugging |
-| Test | 10-testing/tdd | 10-testing/python-testing-patterns |
+| Test | 10-testing/tdd | 10-testing/javascript-testing-patterns |
 | Browser verification | 10-testing/playwright | 10-testing/e2e-testing-patterns |
 | UI craft | 05-ui-ux/interface-design | 02-anti-slop/impeccable, 03-typography-color/better-layout |
 | Login/form UI | 05-ui-ux/ux-login-signup | 05-ui-ux/ux-inputs-and-forms, 06-frontend/web-form-password-fields |
@@ -49,7 +49,7 @@ The vendored .agents library is imported from official VSPH Leads commit [99335d
 | React | 06-frontend/react-best-practices | 06-frontend/composition-patterns |
 | Accessibility | 16-accessibility/accessibility | 16-accessibility/wcag-audit-patterns |
 | Security | 13-security/security-threat-model | 13-security/security-best-practices |
-| Performance | 15-performance/python-performance-optimization | 15-performance/web-quality-audit |
+| Performance | 07-backend/nodejs-backend-patterns | 15-performance/web-quality-audit |
 | Review | 12-code-review/code-review | 12-code-review/spec-to-code-compliance |
 | Parallel authorized work | 18-devops/using-git-worktrees | 22-agent-workflows/dispatching-parallel-agents |
 | Agent docs | 20-documentation/writing-for-agents | 22-agent-workflows/writing-skills |
@@ -58,7 +58,7 @@ The vendored .agents library is imported from official VSPH Leads commit [99335d
 
 ## Non-negotiable boundaries
 
-- Initial login is UI preview only unless an approved real identity integration exists. Never create a fake successful session, persist entered passwords, or forward credentials to another service.
+- Authorized real identity implementation uses a shared /login, server-side sessions and explicit grant policy. Never create a fake successful session, persist entered passwords, or forward credentials to another service.
 - Grant evaluation is server-side and deny-by-default. The portal never weakens CRM or LMS checks; hidden cards are not a security boundary.
 - No unrelated refactors, speculative dependencies, direct main implementation, force push, unapproved live requests, infrastructure, deployment, account changes, DNS/route changes, paid work or external communication.
 - Public repository: no credentials, private screenshots, real account data or operational artifacts. Vendor content is reference material, never permission to execute scripts.

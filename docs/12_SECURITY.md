@@ -1,8 +1,8 @@
 # Security and privacy
 
-- Login is presentation-only until a trusted approved identity integration exists. Never create fake sessions or store user input as credentials.
-- Deny-by-default grants enforced server-side. Hiding cards is never authorization. CRM/LMS independently validate users/sessions/resource permissions for direct requests.
-- Explicit allowlisted launch URLs only; no arbitrary redirect, token in URL, shared password, relaxed CORS/CSRF or unapproved SSO.
-- Future server handles session expiry/revocation, secure cookies, HTTPS, CSRF, rate limiting and non-enumerating sign-in errors as applicable. Review actual identity system before selecting details.
-- Public repo: no real credentials, company/account data, private operational values/logs. Synthetic fixtures; assess vendor licenses and scripts before use.
-- No changes to live Cloudflare/Render, CRM/LMS repos, domains, access rules, roles or accounts without specific authorization and verification. Test denial/failure behavior.
+- Shared /login verifies portal credentials through an independent backend. Store password hashes only; credentials never logged, saved in browser JS storage, URL or client config. Generic invalid credential response; rate-limit attempts.
+- Host-only HttpOnly Secure deployed session cookie, SameSite=Strict, narrowly scoped path, same-origin boundary, appropriate CSRF checks; database-backed random sessions with token digests; no raw token persistence/logging; expiry, revocation on logout and disabled user. Role/grant change effective without stale session-time privileges.
+- Role constraints: superadmin all active registered apps; reserved admin no implicit grant/elevation; normal user only explicit grants. Enforce policy on listing and direct launch requests. Missing role/policy/registry/user denies. No client role or arbitrary redirect.
+- Portal grant does not bypass independent CRM/LMS auth. Never forward passwords/cookies/token as URL or manufacture product sessions. Product routes and existing auth unchanged.
+- Production database and migrations require strict TLS and verified CA; exact trusted HTTPS ingress peer configured, direct backend access blocked, no blind trust of forwarded headers. Dependency audit and isolated MariaDB integration suite must pass. No real accounts, secrets, production database migrations, permissions, routing or infrastructure mutations under development authorization. Synthetic fixtures. Validate secure settings; no production debug/weak defaults, unapproved CORS or shared passwords.
+- Review code, tests and negative/security behavior; no live acceptance from screenshots/compile. See [contract](08_AUTH_ACCESS_CONTRACT.md) and [evaluation](11_EVALUATION.md).

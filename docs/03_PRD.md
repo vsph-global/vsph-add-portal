@@ -1,15 +1,14 @@
 # Product Requirements — VSPH App Portal
 
-A portal user should reach the correct VSPH work application from a coherent branded entry point. Trusted app grants control display and products independently enforce authorization.
+One branded shared /login serves superadmin, reserved admin and ordinary users. Existing VSPH composition, marks, accessibility and responsive behavior remain intact.
 
-## Initial login UI
-- Split desktop layout: expressive left introduction with restrained backdrop, adjacent roomy sign-in card. Screenshot governs composition; VSPH-owned marks, fonts, copy and DESIGN.md govern branding. No fabricated testimonials.
-- Responsive mobile stacking, correct labels, keyboard/focus/error states. Do not present unsupported third-party auth as operational. No success/persistence of credentials until real integration.
-- Explicit preview/unavailable state when identity service isn't connected. No network submission of passwords.
+## Signed out
+- Show work email, password, local visibility toggle, remember-me control and sign-in. Use actual authentication status; generic failure, meaningful retry, no simulated success or leaked account existence.
+- Session expiry returns to sign-in, logout revokes session. Do not offer identity/reset/registration mechanisms that are not implemented.
 
-## Proposed authenticated portal
-- Compact welcome, “Your apps” section, two responsive CRM/LMS cards, profile/account menu. Show only granted apps from server policy, no fake recent-activity/metrics/search.
-- Zero-grants state: contact administrator. Unknown/unavailable policy yields no access. Direct product paths still require product auth.
-- Session expiry/sign-out and wrong credentials need safe recovery. Identity provider, grant source, role vocabulary and session model need approval.
+## Signed in
+- Welcome and Your apps cards based only on current server-side authorization. Superadmin sees all active registered apps; normal user sees exclusively explicitly granted apps. Admin is reserved and receives no implicit privileges or administrative rights.
+- Zero-grants is valid; show contact administrator. Failure/unavailable policy denies access, not an empty success masquerading as authorization.
+- Fixed CRM/LMS entry destinations and independent product authentication. Portal access is not SSO or a grant of product-level privileges.
 
-Success measured by observable user and negative authorization behavior, not screenshots alone.
+Metrics: real successful/failed sign-in and authorized/denied launch observed through tested behavior, not screenshots alone. See [auth/access contract](08_AUTH_ACCESS_CONTRACT.md).

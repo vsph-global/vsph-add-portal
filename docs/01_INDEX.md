@@ -1,6 +1,6 @@
 # VSPH App Portal — Documentation Index
 
-**Planning baseline:** 2026-12-30. Confirmed direction: branded portal for permitted CRM/LMS links, initially login UI preview. Subsequent specifications are proposals unless expressly approved. Existing LMS and CRM are independent systems.
+**Planning baseline:** 2026-12-30. Confirmed direction: branded portal for permitted CRM/LMS links; authentication/access implementation now directed. Subsequent specifications outside that scope remain proposals. Existing LMS and CRM are independent systems.
 
 | Document | Purpose |
 | --- | --- |
@@ -9,7 +9,8 @@
 | [04_TRD](04_TRD.md) | Technical contracts/gates |
 | [05_architecture](05_architecture.md) | Application and authorization boundaries |
 | [06_design](06_design.md) | Login/launcher UX |
-| [10_DATA](10_DATA.md) | Identity and grant data proposals |
+| [08_AUTH_ACCESS_CONTRACT](08_AUTH_ACCESS_CONTRACT.md) | Authorized role/session/API behavioral requirements |
+| [10_DATA](10_DATA.md) | Identity and grant data requirements |
 | [11_EVALUATION](11_EVALUATION.md) | Verification/release gates |
 | [12_SECURITY](12_SECURITY.md) | Threat model |
 | [13_OPERATIONS](13_OPERATIONS.md) | Local setup/release restrictions |

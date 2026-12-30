@@ -1,4 +1,5 @@
-import { useState, type FocusEvent, type FormEvent } from 'react'
+import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import type { SignInCredentials, SignInResult } from './portal-api'
 
 // Local line icons use the VSPH Leads 24-unit outline grid and currentColor.
 const icons = {
@@ -15,11 +16,11 @@ function Icon({ name, className }: { name: keyof typeof icons; className?: strin
 
 // User-supplied BounceCheckbox's fill, check path and spring-like box motion.
 // The text is deliberately unchanged and the native input owns the checked state.
-function BounceCheckbox({ id, label, checked, onChange }: {
-  id: string; label: string; checked: boolean; onChange: (checked: boolean) => void
+function BounceCheckbox({ id, label, checked, onChange, disabled }: {
+  id: string; label: string; checked: boolean; onChange: (checked: boolean) => void; disabled: boolean
 }) {
   return <label className="remember-option" htmlFor={id}>
-    <input id={id} type="checkbox" checked={checked} onChange={event => onChange(event.currentTarget.checked)} />
+    <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.currentTarget.checked)} />
     <span className="bounce-checkbox__frame" aria-hidden="true">
       <span className="bounce-checkbox__box">
         <span className="bounce-checkbox__fill" />
@@ -48,7 +49,7 @@ type Field = 'email' | 'password'
 type FieldErrors = Partial<Record<Field, string>>
 
 function validationMessage(field: Field, input: HTMLInputElement): string | undefined {
-  // Use native constraint validity only; never read the user's input text.
+  // Validation uses browser constraint flags; credentials are read only at submit.
   if (input.validity.valid) return undefined
   if (input.validity.valueMissing) {
     return field === 'email' ? 'Enter your email address.' : 'Enter your password.'
@@ -61,14 +62,24 @@ function FieldError({ field, message }: { field: Field; message?: string }) {
   return message ? <p id={`${field}-error`} role="alert" className="field-error">{message}</p> : null
 }
 
-function SignInForm() {
+type LoginProps = {
+  checking: boolean
+  connectionError: string | null
+  onRetry: () => void
+  onSignIn: (credentials: SignInCredentials) => Promise<SignInResult>
+}
+
+function SignInForm({ checking, connectionError, onRetry, onSignIn }: LoginProps) {
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
-  const [submitted, setSubmitted] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const disabled = checking || Boolean(connectionError) || pending
   const [errors, setErrors] = useState<FieldErrors>({})
 
   function onFieldBlur(field: Field, event: FocusEvent<HTMLDivElement>) {
-    if (submitted) return
+    if (inFlight.current || checking) return
     // The reveal toggle is part of the password field, so moving focus within
     // that field must not show a validation error.
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
@@ -84,31 +95,48 @@ function SignInForm() {
     // input events also cover pasting the same text after form.reset().
     const message = validationMessage(field, input)
     setErrors(previous => previous[field] && previous[field] !== message ? { ...previous, [field]: message } : previous)
-    if (submitted) setSubmitted(false)
+    if (failure) setFailure(null)
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    // Preview-only: inspect native constraint flags, not credential values.
-    // No API calls, credential reads, logs, storage, sessions or navigation.
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (inFlight.current || disabled) return
     const form = event.currentTarget
     const email = form.querySelector<HTMLInputElement>('#email')
     const password = form.querySelector<HTMLInputElement>('#password')
     if (!email || !password) return
     const next = { email: validationMessage('email', email), password: validationMessage('password', password) }
     setErrors(next)
+    setFailure(null)
     if (next.email || next.password) {
-      setSubmitted(false)
       const firstInvalid = next.email ? email : password
       firstInvalid.focus()
       return
     }
-    form.reset()
-    setErrors({})
-    setShowPassword(false)
-    // Remember me is a transient UI preference; no live session is created.
-    setRememberMe(false)
-    setSubmitted(true)
+    inFlight.current = true
+    setPending(true)
+    // Credentials live only in this request payload, never in component state,
+    // browser storage, query strings or diagnostic output.
+    try {
+      const request = onSignIn({ email: email.value, password: password.value, remember_me: rememberMe })
+      password.value = ''
+      setShowPassword(false)
+      const result = await request
+      if (result.ok) {
+        form.reset()
+        setRememberMe(false)
+        setErrors({})
+      } else {
+        setFailure(result.message)
+      }
+    } catch {
+      setFailure('Sign-in is unavailable. Try again.')
+    } finally {
+      password.value = ''
+      setShowPassword(false)
+      inFlight.current = false
+      setPending(false)
+    }
   }
 
   return <div className="signin-content">
@@ -116,11 +144,11 @@ function SignInForm() {
       <h2 id="signin-heading">Sign in to VSPH</h2>
     </div>
 
-    <form aria-labelledby="signin-heading" noValidate onSubmit={onSubmit}>
+    <form aria-labelledby="signin-heading" aria-busy={checking || pending} method="post" noValidate onSubmit={onSubmit}>
       <div className="form-field" onBlur={event => onFieldBlur('email', event)}>
         <label htmlFor="email">Email</label>
         <div className="input-wrap">
-          <input id="email" type="email" placeholder="name@example.invalid" autoComplete="off" required spellCheck={false} autoCapitalize="none" autoCorrect="off"
+          <input id="email" type="email" placeholder="name@example.invalid" autoComplete="username" disabled={disabled} required spellCheck={false} autoCapitalize="none" autoCorrect="off"
             aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'email-error' : undefined}
             onInput={event => onFieldInput('email', event.currentTarget)} />
           <Icon name="mail" />
@@ -131,28 +159,30 @@ function SignInForm() {
       <div className="form-field" onBlur={event => onFieldBlur('password', event)}>
         <label htmlFor="password">Password</label>
         <div className="input-wrap">
-          <input id="password" type={showPassword ? 'text' : 'password'} autoComplete="off" required spellCheck={false} autoCapitalize="none" autoCorrect="off"
+          <input id="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" disabled={disabled} required spellCheck={false} autoCapitalize="none" autoCorrect="off"
             aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? 'password-error' : undefined}
             onInput={event => onFieldInput('password', event.currentTarget)} />
-          <button className="password-toggle" aria-controls="password" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} type="button" onClick={() => setShowPassword(value => !value)}>
+          <button className="password-toggle" aria-controls="password" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} type="button" disabled={disabled} onClick={() => setShowPassword(value => !value)}>
             <Icon name={showPassword ? 'eye-off' : 'eye'} />
           </button>
         </div>
         <FieldError field="password" message={errors.password} />
       </div>
 
-      <BounceCheckbox id="remember" label="Remember me" checked={rememberMe} onChange={setRememberMe} />
+      <BounceCheckbox id="remember" label="Remember me" checked={rememberMe} onChange={setRememberMe} disabled={disabled} />
 
-      <button className="primary-action" type="submit">Sign in</button>
+      <button className="primary-action" type="submit" disabled={disabled}>{pending ? 'Signing in…' : 'Sign in'}</button>
 
-      {submitted && <p className="form-status" role="status">Sign-in isn’t available yet. Nothing was sent or saved.</p>}
+      {checking && <p className="form-status" role="status">Checking your session…</p>}
+      {connectionError && <div className="form-status" role="alert">{connectionError} <button className="text-action" type="button" onClick={onRetry}>Try again</button></div>}
+      {failure && !connectionError && <p className="form-status" role="alert">{failure}</p>}
     </form>
 
     <div className="access-help"><span>Need access?</span> Contact your organization’s administrator.</div>
   </div>
 }
 
-export default function App() {
+export default function App(props: LoginProps) {
   return <main className="portal">
     <Intro />
     <section className="signin-panel" aria-labelledby="signin-heading">
@@ -162,7 +192,7 @@ export default function App() {
         </div>
       </header>
 
-      <SignInForm />
+      <SignInForm {...props} />
 
       <footer className="panel-footer">
         <span>Copyright © 2027 VSPH Global, all rights reserved.</span>

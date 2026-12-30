@@ -1,0 +1,80 @@
+name: Portal auth checks
+on:
+  push:
+    branches: ['feat/portal-auth-crm']
+  pull_request:
+    paths: ['backend/**', 'frontend/**', '.github/workflows/portal-auth.yml']
+permissions:
+  contents: read
+jobs:
+  portal-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: ci_root_fixture_password
+          MARIADB_DATABASE: vsph_portal_test_ci
+          MARIADB_USER: portal_fixture
+          MARIADB_PASSWORD: ci_portal_fixture_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      PORTAL_MODE: local
+      PORTAL_DATABASE_URL: mysql://portal_fixture:ci_portal_fixture_password@127.0.0.1:3306/vsph_portal_test_ci
+      PORTAL_TEST_DATABASE_URL: mysql://portal_fixture:ci_portal_fixture_password@127.0.0.1:3306/vsph_portal_test_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ephemeral local credentials for synthetic tests
+        run: |
+          node -e "console.log('PORTAL_SECRET_KEY='+require('node:crypto').randomBytes(48).toString('hex'));console.log('PORTAL_TEST_PASSWORD='+require('node:crypto').randomBytes(32).toString('hex'))" >> "$GITHUB_ENV"
+      - name: Install locked backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Migrate and verify backend
+        working-directory: backend
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm run build
+          npm run migrate
+          npm test
+          npx --no-install prisma migrate status
+          npx --no-install prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Actual browser using real portal backend
+        shell: bash
+        run: |
+          cd backend
+          node tests/browser-fixtures.js
+          node src/server.js > /tmp/portal-auth-test.log 2>&1 &
+          backend_pid=$!
+          trap 'kill "$backend_pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            curl --fail --silent http://127.0.0.1:8000/portal-api/session > /dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8000/portal-api/session > /dev/null
+          cd ../frontend
+          python tests/portal_browser.py

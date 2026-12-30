@@ -41,16 +41,16 @@ Use [glossary](docs/GLOSSARY.md) vocabulary in names and docs. Where an interfac
 
 ## 4. Coding standards
 
-### Python and persistence
+### Node.js, Express and persistence
 
-- Prefer clear typed Python, explicit dependencies, small cohesive modules, immutable configuration snapshots and typed validation at external boundaries. Avoid global mutable state, import-time I/O, broad exception swallowing, hidden side effects and unnecessary abstraction. Use meaningful domain exceptions and explicit error/status contracts.
-- Keep async network work bounded; close sessions, files and browser contexts in finally/context managers. Avoid blocking the event loop, unbounded gather or nested retries. Enforce deadlines, cancellation, backoff, memory and byte limits. Use UTC internally; convert display timezone explicitly.
+- Prefer clear ESM JavaScript on Node.js, explicit dependencies, small cohesive modules, configuration snapshots and runtime validation at external boundaries. Avoid global mutable state, import-time I/O, broad exception swallowing, hidden side effects and unnecessary abstraction. Use meaningful domain exceptions and explicit error/status contracts.
+- Keep async network work bounded; close sessions, files and browser contexts in finally blocks. Avoid blocking the event loop, unbounded Promise.all or nested retries. Enforce deadlines, cancellation, backoff, memory and byte limits. Use UTC internally; convert display timezone explicitly.
 - Keep ORM/data access behind meaningful operations; migrations versioned, constraints explicit. Use transactions for related writes, stable idempotency keys, fencing/leases where required. No network operations inside long DB transactions. No destructive migrations/reset on user data; use isolated temporary databases and backup/restore tests.
 - Preserve unknown, blocked, stale, untested and failed as separate typed states. Do not equate a missing value with zero, false, healthy or broken.
 
 ### React, TypeScript and API
 
-- Initial frontend React/Vite/TypeScript, aligned with the VSPH Leads design system. The identity and server-side access implementation remain undecided. Use actual manifests once established. Strict typing, validate wire data, semantic HTML, stable keys, derived state and appropriate component boundaries. Avoid any/unsafe casts to suppress errors; clean up effects, listeners, SSE streams and pending requests.
+- Initial frontend React/Vite/TypeScript, aligned with the VSPH Leads design system. The standalone portal identity and app-access backend follows CRM's Express and Prisma/MySQL-compatible stack; use the locked portal manifests. Strict typing, validate wire data, semantic HTML, stable keys, derived state and appropriate component boundaries. Avoid any/unsafe casts to suppress errors; clean up effects, listeners, SSE streams and pending requests.
 - API contracts explicit, additive when reasonable; document schema/error changes, pagination, ordering and status semantics. Use server-side authorization/policy validation, not UI gates. Do not fabricate successful authentication, app availability or authorization. Deny by default.
 - UI uses [product UX](docs/06_design.md) and the supplied [VSPH design system](DESIGN.md). Build workflows, not generic decorative dashboards. Avoid redundant cards, gratuitous animation, filler copy, invented metrics and nonfunctional controls. Use shared tokens/components after established. Check narrow/desktop layout, keyboard, focus, contrast, empty/loading/error/partial and cancellation states. Inspect actual browser output; no accessibility-compliance claim from automation alone.
 

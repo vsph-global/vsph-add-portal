@@ -1,13 +1,15 @@
-"""Manual real-browser acceptance for the isolated portal sign-in preview.
+"""Real-browser acceptance for the isolated portal backend and approved login.
 
-Requires Python Playwright and its Chromium browser. Build with npm run build
-first, then python tests/portal_browser.py from frontend/. Optionally use
-PLAYWRIGHT_CHROMIUM_EXECUTABLE and PORTAL_SCREENSHOTS_DIR.
-No remote host or real credential is used.
+Build first, then run against the local Node/Express server on port 8000 with a
+DISPOSABLE database containing synthetic example.invalid fixture users:
+portal-owner (superadmin), portal-reserved (admin, no grant), portal-member
+(user, LMS grant), portal-zero (user, no grants). Set PORTAL_TEST_PASSWORD to
+those fixture users' generated password. Never run this test against real data.
+Vite preview binds 5173 to match the backend's exact allowed local origins.
+Optional: PLAYWRIGHT_CHROMIUM_EXECUTABLE and PORTAL_SCREENSHOTS_DIR.
 """
 import os
 from pathlib import Path
-import socket
 import subprocess
 import time
 import urllib.error
@@ -19,9 +21,8 @@ FRONTEND = Path(__file__).resolve().parents[1]
 
 
 def main():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    fixture_password = os.environ["PORTAL_TEST_PASSWORD"]
+    port = 5173
     origin = f"http://127.0.0.1:{port}"
     server = subprocess.Popen(
         ["npm", "run", "preview", "--", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
@@ -49,6 +50,8 @@ def main():
             page = context.new_page()
             external = []
             writes = []
+            allowed_writes = []
+            launches = []
             errors = []
             document_requests = []
             page.on("request", lambda request: document_requests.append(request.url) if request.is_navigation_request() else None)
@@ -56,16 +59,27 @@ def main():
 
             def intercept(route):
                 request = route.request
-                if request.method not in ("GET", "HEAD"):
-                    writes.append(request.method)
-                    route.abort()
-                elif not request.url.startswith(origin + "/"):
+                if not request.url.startswith(origin + "/"):
                     external.append(request.url)
                     route.abort()
+                elif request.method == "POST" and request.url in (origin + "/portal-api/auth/login", origin + "/portal-api/auth/logout"):
+                    allowed_writes.append(request.url)
+                    route.continue_()
+                elif request.method not in ("GET", "HEAD"):
+                    writes.append(request.method)
+                    route.abort()
+                elif request.is_navigation_request() and request.url in (origin + "/lms/login", origin + "/crm/v2/login"):
+                    # Navigation proof only; never reach real LMS or CRM.
+                    launches.append(request.url)
+                    route.fulfill(status=200, content_type="text/plain", body="Local launch destination verified")
                 else:
                     route.continue_()
 
             page.route("**/*", intercept)
+            page.goto(origin + "/apps", wait_until="networkidle")
+            page.wait_for_url(origin + "/login")
+            assert not page.get_by_role("heading", name="Your apps").count()
+            assert context.request.get(origin + "/portal-api/apps").status == 401
             # Root replaces to the canonical route; unsupported return-to/query
             # and hash data are discarded rather than becoming a redirect.
             page.goto(origin + "/?returnTo=https%3A%2F%2Fexample.invalid#unsupported", wait_until="networkidle")
@@ -258,8 +272,8 @@ def main():
             password = page.get_by_label("Password", exact=True)
             assert email.get_attribute("name") is None
             assert password.get_attribute("name") is None
-            assert email.get_attribute("autocomplete") == "off"
-            assert password.get_attribute("autocomplete") == "off"
+            assert email.get_attribute("autocomplete") == "username"
+            assert password.get_attribute("autocomplete") == "current-password"
             assert password.get_attribute("spellcheck") == "false"
             assert password.get_attribute("autocapitalize") == "none"
             email.fill("invalid-email")
@@ -279,6 +293,7 @@ def main():
             # and never simulates a server request or authentication result.
             page.reload(wait_until="networkidle")
             before_submit = len(document_requests)
+            before_writes = len(allowed_writes)
             page.get_by_role("button", name="Sign in", exact=True).click()
             assert email.evaluate("input=>input.validity.valueMissing")
             assert page.evaluate("document.activeElement.id==='email'")
@@ -305,30 +320,77 @@ def main():
             assert hide.get_attribute("aria-controls") == "password"
             page.keyboard.press("Space")
             assert password.get_attribute("type") == "password"
-            remember.check()
-            page.get_by_role("button", name="Sign in", exact=True).click()
-            assert page.get_by_role("status").is_visible()
-            assert page.get_by_role("status").inner_text() == "Sign-in isn’t available yet. Nothing was sent or saved."
-            assert not remember.is_checked()
-            assert email.input_value() == ""
-            assert password.input_value() == ""
-            assert not page.locator(".field-error").count()
-            assert len(document_requests) == before_submit
-            email.fill("preview@example.invalid")
-            assert not page.get_by_role("status").count()
-            password.fill("another-fictional-value")
-            remember.check()
+            # Local invalid submissions never call the server. A real rejected
+            # password leaves the email available for retry, but clears password.
+            assert len(allowed_writes) == before_writes
+            email.fill("portal-zero@example.invalid")
+            password.fill("fixture-wrong-password")
             password.press("Enter")
-            assert page.get_by_role("status").is_visible()
-            assert not remember.is_checked()
-            assert email.input_value() == "" and password.input_value() == ""
-            page.keyboard.press("Tab")
-            assert page.get_by_role("status").is_visible()
-            assert not page.locator(".field-error").count()
+            page.get_by_text("Email or password is incorrect. Try again.", exact=True).wait_for()
+            assert email.input_value() == "portal-zero@example.invalid"
+            assert password.input_value() == ""
+            assert not page.get_by_role("heading", name="Your apps").count()
+            assert len(allowed_writes) == before_writes + 1
             assert len(document_requests) == before_submit
-            assert page.url == origin + "/login"
-            assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
-            assert not context.cookies()
+            assert not any(c["name"] == "local-vsph-portal-session" for c in context.cookies())
+
+            def login_as(name, *, retain=False):
+                page.get_by_label("Email").fill(name + "@example.invalid")
+                page.get_by_label("Password", exact=True).fill(fixture_password)
+                if retain:
+                    page.get_by_role("checkbox", name="Remember me").check()
+                page.get_by_role("button", name="Sign in", exact=True).click()
+                page.wait_for_url(origin + "/apps")
+                page.get_by_role("heading", name="Your apps").wait_for()
+                page.get_by_text(f"Signed in as {name}@example.invalid", exact=True).wait_for()
+                assert not page.get_by_label("Password", exact=True).count()
+                assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+                session_cookie = next(c for c in context.cookies() if c["name"] == "local-vsph-portal-session")
+                assert session_cookie["httpOnly"] and session_cookie["sameSite"] == "Strict" and session_cookie["path"] == "/portal-api/"
+                assert (session_cookie["expires"] > time.time()) if retain else (session_cookie["expires"] == -1)
+
+            def logout():
+                page.get_by_role("button", name="Sign out", exact=True).click()
+                page.wait_for_url(origin + "/login")
+                page.get_by_role("heading", name="Sign in to VSPH").wait_for()
+                assert not page.get_by_role("heading", name="Your apps").count()
+                assert context.request.get(origin + "/portal-api/session").json()["authenticated"] is False
+                assert not any(c["name"] == "local-vsph-portal-session" for c in context.cookies())
+                assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+
+            login_as("portal-zero")
+            page.get_by_text("No applications assigned. Contact your organization’s administrator.").wait_for()
+            assert context.request.get(origin + "/portal-api/apps/lms/launch").status == 404
+            page.reload(wait_until="networkidle")
+            page.get_by_text("No applications assigned. Contact your organization’s administrator.").wait_for()
+            logout()
+            login_as("portal-reserved")
+            page.get_by_text("No applications assigned. Contact your organization’s administrator.").wait_for()
+            assert context.request.get(origin + "/portal-api/apps/crm/launch").status == 404
+            logout()
+            login_as("portal-member", retain=True)
+            page.get_by_role("button", name="VSPH LMS", exact=True).wait_for()
+            assert not page.get_by_role("button", name="VSPH CRM", exact=True).count()
+            assert context.request.get(origin + "/portal-api/apps/crm/launch").status == 404
+            page.get_by_role("button", name="VSPH LMS", exact=True).click()
+            page.wait_for_url(origin + "/lms/login")
+            assert launches == [origin + "/lms/login"]
+            page.goto(origin + "/login", wait_until="networkidle")
+            page.wait_for_url(origin + "/apps")
+            page.get_by_role("button", name="VSPH LMS", exact=True).wait_for()
+
+            # Simulate another same-origin tab changing the authenticated cookie
+            # via the real backend, then revalidate principal on reactivation.
+            token = context.request.get(origin + "/portal-api/session").json()["csrf_token"]
+            switched = context.request.post(origin + "/portal-api/auth/login", headers={"Origin": origin, "X-CSRFToken": token}, data={"email": "portal-owner@example.invalid", "password": fixture_password, "remember_me": False})
+            assert switched.status == 200
+            page.bring_to_front()
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.get_by_text("Signed in as portal-owner@example.invalid", exact=True).wait_for()
+            page.get_by_role("button", name="VSPH LMS", exact=True).wait_for()
+            page.get_by_role("button", name="VSPH CRM", exact=True).wait_for()
+            assert not page.get_by_text("Signed in as portal-member@example.invalid", exact=True).count()
+            logout()
             assert not writes, writes
             assert not external, external
             assert not errors, errors
@@ -343,6 +405,7 @@ def main():
             page.get_by_role("link", name="Go to sign-in").click()
             page.wait_for_url(origin + "/login")
             page.get_by_role("heading", name="Sign in to VSPH").wait_for()
+            page.wait_for_function("!document.querySelector('.primary-action')?.disabled")
             for width, height in ((1366, 768), (768, 1024), (390, 844), (320, 640)):
                 page.set_viewport_size({"width": width, "height": height})
                 page.get_by_role("heading", name="Sign in to VSPH").wait_for()
@@ -366,7 +429,7 @@ def main():
             assert not external, external
             assert not writes, writes
             browser.close()
-        print("PASS: canonical /login, root/slash aliases, direct reload, unknown-route recovery; desktop, tablet and mobile layout; VSPH artwork/full-width base alignment/fav; local password reveal/aria-controls; inline validation and recovery; ≥16px inputs/44px eye target; ephemeral animated native remember-me (16px bounce, empty unchecked outline, unchanged label, checked effects and reduced motion) and truthful no-send feedback; contrast/focus, static panel, corners/fallback, reduced motion; zero submissions/storage/cookies/remote requests.")
+        print("PASS: real Node/Express login, reject wrong credentials, zero-app user and reserved admin, LMS-only user, superadmin all apps, server-vetted launch, session/remember cookies, cross-tab principal refresh, real logout, anonymous /apps gate; approved login artwork, five viewports, password reveal, native bounce checkbox, inline validation, keyboard, reduced motion; no external requests, unexpected writes or browser storage.")
     finally:
         server.terminate()
         server.wait(timeout=10)
