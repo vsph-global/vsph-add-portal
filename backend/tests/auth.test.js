@@ -266,6 +266,14 @@ test("operator commands grant, revoke and deactivate accounts without public pri
   assert.equal((await b.signIn()).status,200);
   await cmd("revoke-sessions",users.user.email);
   assert.equal((await b.request(apps)).status,401);
-  await assert.rejects(()=>cmd("create","new@example.invalid","superadmin")); // no terminal, no default account
+  await assert.rejects(()=>cmd("create","new@example.invalid","superadmin"),err=>
+    err.stderr.includes("private interactive terminal") && !err.stderr.includes(password)); // no default account
   assert.equal(await db.user.findUnique({where:{email:"new@example.invalid"}}),null);
+  await assert.rejects(()=>cmd("create",users.user.email,"superadmin"),err=>
+    err.stderr.includes("Account already exists.") && !err.stderr.includes(password));
+  await assert.rejects(()=>cmd("create","new@example.invalid","root"),err=>
+    err.stderr.includes("Unknown role.") && !err.stderr.includes(password));
+  await assert.rejects(()=>cmd("change-password","missing@example.invalid"),err=>
+    err.stderr.includes("Portal account does not exist") && !err.stderr.includes(password));
+  assert.equal((await db.user.findUniqueOrThrow({where:{id:users.user.id}})).role,"user");
 });

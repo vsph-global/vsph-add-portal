@@ -43,7 +43,7 @@ npm run operator -- create owner@example.test superadmin
 npm start
 ```
 
-The operator command prompts twice for a private password (minimum 15 characters); the password is not a command-line argument. There are no automatic accounts or default passwords. In a separate terminal from the frontend folder, run `npm ci` and `npm run dev`; open **http://localhost:5173/login**.
+The operator command prompts twice for a private password (minimum 15 characters, at least 8 distinct characters, and no part of the account email before @). Input is intentionally hidden. Wait for each prompt and type the same password twice. Verify the command prints `Portal operator action completed.` before attempting login. If account creation is refused, use the displayed local validation reason; an existing account can be updated with `node scripts/operator.js change-password owner@example.test` rather than creating it again. The password is not a command-line argument. There are no automatic accounts or default passwords. In a separate terminal from the frontend folder, run `npm ci` and `npm run dev`; open **http://localhost:5173/login**.
 
 To add a normal user, open another terminal in backend with the same private PORTAL_* environment values (re-export them, or save them in the ignored backend/.env). The Docker shell variables are not automatically inherited by other terminals:
 ```powershell
