@@ -9,7 +9,7 @@ export function plainText(value,max,{required=true}={}) {
 }
 export function strongPassword(password,email) {
   return typeof password==="string"&&Array.from(password).length>=15&&password.length<=1024&&
-    new Set(password).size>=8&&!password.toLowerCase().includes(email.split("@")[0]);
+    !password.toLowerCase().includes(email.split("@")[0]);
 }
 export const usableSuperadmin=u=>u.active&&u.role==="superadmin"&&!u.mustChangePassword;
 export async function wouldLockout(tx,user,patch) {

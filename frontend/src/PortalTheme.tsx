@@ -3,7 +3,7 @@ export type ThemePreference='system'|'light'|'dark'
 const storageKey='vsph-portal-theme'
 function valid(value:unknown):value is ThemePreference{return value==='system'||value==='light'||value==='dark'}
 function stored():ThemePreference{
-  try{const value=localStorage.getItem(storageKey);return valid(value)?value:'system'}catch{return 'system'}
+  try{const value=localStorage.getItem(storageKey);return valid(value)?value:'light'}catch{return 'light'}
 }
 function apply(mode:ThemePreference){
   const dark=mode==='dark'||mode==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -20,7 +20,7 @@ function apply(mode:ThemePreference){
   document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.setAttribute('content',dark?'dark':'light')
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content',dark?'#101722':'#F1F2F2')
 }
-const ThemeContext=createContext<{mode:ThemePreference;choose:(mode:ThemePreference)=>boolean}>({mode:'system',choose:()=>false})
+const ThemeContext=createContext<{mode:ThemePreference;choose:(mode:ThemePreference)=>boolean}>({mode:'light',choose:()=>false})
 export function usePortalTheme(){return useContext(ThemeContext)}
 export function PortalThemeProvider({children}:{children:ReactNode}){
   const [mode,setMode]=useState<ThemePreference>(stored),current=useRef(mode)
@@ -35,7 +35,7 @@ export function PortalThemeProvider({children}:{children:ReactNode}){
   const choose=(next:ThemePreference)=>{
     if(!valid(next))return false
     current.current=next;apply(next);setMode(next)
-    try{if(next==='system')localStorage.removeItem(storageKey);else localStorage.setItem(storageKey,next);return true}catch{return false}
+    try{localStorage.setItem(storageKey,next);return true}catch{return false}
   }
   return <ThemeContext.Provider value={{mode,choose}}>{children}</ThemeContext.Provider>
 }

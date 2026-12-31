@@ -103,9 +103,13 @@ test("invitation is explicit, real account creation once, purpose-bound reissue 
   assert.equal((await guest.post("/auth/invitation-accept",{token:next,new_password:"weak"})).status,400);
   // Delivery can be disabled after issuing the link without stranding it.
   const noMailGuest=new Client(false);
-  assert.equal((await noMailGuest.post("/auth/invitation-accept",{token:next,new_password:replacement})).status,204);
+  // Synthetic low-character-diversity fixture: the composition rule is gone,
+  // but single-factor minimum length and the single-use contract stay enforced.
+  const chosen="ab".repeat(8);
+  assert.equal((await noMailGuest.post("/auth/invitation-accept",{token:next,new_password:chosen.slice(0,14)})).status,400);
+  assert.equal((await noMailGuest.post("/auth/invitation-accept",{token:next,new_password:chosen})).status,204);
   assert.equal((await guest.post("/auth/invitation-accept",{token:next,new_password:replacement})).status,400);
-  assert.equal((await guest.login(email,replacement)).data.user.must_change_password,false);
+  assert.equal((await guest.login(email,chosen)).data.user.must_change_password,false);
   assert.equal(await db.grant.count({where:{userId:id}}),0);assert.equal(await db.accountActionToken.count({where:{userId:id}}),0);
   assert.equal((await admin.post(`/manage/users/${id}/invitation`,{})).status,409);
 });

@@ -2,7 +2,7 @@ name: Portal Docker Compose
 on:
   workflow_dispatch:
   push:
-    branches: ['release/portal-postgres']
+    branches: ['release/portal-postgres','review/portal-production-polish']
   pull_request:
     paths:
       - 'compose.yaml'

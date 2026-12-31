@@ -6,17 +6,17 @@ import {EyeIcon} from '@phosphor-icons/react/Eye'
 import {EyeSlashIcon} from '@phosphor-icons/react/EyeSlash'
 import AccountAvatar from './SharedAccountAvatar'
 import {passwordProblem} from './PasswordChange'
+import PasswordRequirements,{emptyPasswordChecks,passwordChecks} from './PasswordRequirements'
 import {usePortalTheme,type ThemePreference} from './PortalTheme'
 import type {AuthenticatedSession,SignInResult} from './portal-api'
 const roles={superadmin:'Super admin',admin:'Admin',user:'User'}
-const passwordHint='Use 15–1,024 characters, including at least 8 different characters. Do not include the part of your email before @.'
 function normalizedName(value:string){return value.normalize('NFC').replace(/\p{Zs}+/gu,' ').trim()}
 function validName(value:string){const normalized=normalizedName(value);return Array.from(normalized).length>=1&&Array.from(normalized).length<=100&&/\p{L}/u.test(normalized)&&!/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)}
 type AccountCallbacks={onSaveName:(name:string)=>Promise<SignInResult>;onChangePassword:(current:string,next:string)=>Promise<SignInResult>;onEmailChange:(email:string,current:string)=>Promise<SignInResult>}
 
 function PasswordForm({email,change,close}:{email:string;change:AccountCallbacks['onChangePassword'];close:()=>void}){
-  const form=useRef<HTMLFormElement>(null),lock=useRef(false),[busy,setBusy]=useState(false),[revealed,setRevealed]=useState(false),[error,setError]=useState<string|null>(null),[field,setField]=useState<string|null>(null)
-  const clear=()=>{form.current?.reset();setRevealed(false)}
+  const form=useRef<HTMLFormElement>(null),lock=useRef(false),[busy,setBusy]=useState(false),[revealed,setRevealed]=useState(false),[error,setError]=useState<string|null>(null),[field,setField]=useState<string|null>(null),[checks,setChecks]=useState(emptyPasswordChecks)
+  const clear=()=>{form.current?.reset();setRevealed(false);setChecks(emptyPasswordChecks)}
   useEffect(()=>{function hidden(){if(document.visibilityState==='hidden')clear()}document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',clear);return()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',clear);form.current?.reset()}},[])
   function invalid(name:string,message:string){setField(name);setError(message);form.current?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.focus()}
   async function submit(event:FormEvent<HTMLFormElement>){
@@ -31,10 +31,10 @@ function PasswordForm({email,change,close}:{email:string;change:AccountCallbacks
     finally{lock.current=false;setBusy(false)}
   }
   const fieldError=(name:string)=>field===name&&error?<p className="admin-error" role="alert" id={'profile-'+name+'-error'}>{error}</p>:null
-  return <form className="account-inline-form" ref={form} noValidate onSubmit={submit} aria-busy={busy} onInput={()=>{setError(null);setField(null)}}>
+  return <form className="account-inline-form" ref={form} noValidate onSubmit={submit} aria-busy={busy} onInput={e=>{setError(null);setField(null);const data=new FormData(e.currentTarget);setChecks(passwordChecks(String(data.get('new-password')??''),String(data.get('confirm-password')??''),String(data.get('current-password')??''),email))}}>
     <div className="admin-field"><label htmlFor="profile-current-password">Current password</label><input autoFocus id="profile-current-password" name="current-password" type="password" autoComplete="current-password" maxLength={1024} aria-invalid={field==='current-password'} aria-describedby={field==='current-password'?'profile-current-password-error':undefined} required disabled={busy}/>{fieldError('current-password')}</div>
-    <div className="admin-field"><label htmlFor="profile-new-password">New password</label><div className="admin-password-input"><input id="profile-new-password" name="new-password" type={revealed?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={1024} required disabled={busy} aria-invalid={field==='new-password'} aria-describedby={'profile-password-hint'+(field==='new-password'?' profile-new-password-error':'')}/><button className="admin-reveal" type="button" aria-controls="profile-new-password" aria-label={revealed?'Hide new password':'Show new password'} aria-pressed={revealed} disabled={busy} onClick={()=>setRevealed(v=>!v)}>{revealed?<EyeSlashIcon/>:<EyeIcon/>}</button></div><p className="admin-help" id="profile-password-hint">{passwordHint}</p>{fieldError('new-password')}</div>
-    <div className="admin-field"><label htmlFor="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" name="confirm-password" type="password" autoComplete="new-password" maxLength={1024} required disabled={busy} aria-invalid={field==='confirm-password'} aria-describedby={field==='confirm-password'?'profile-confirm-password-error':undefined}/>{fieldError('confirm-password')}</div>
+    <div className="admin-field"><label htmlFor="profile-new-password">New password</label><div className="admin-password-input"><input id="profile-new-password" name="new-password" type={revealed?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={1024} required disabled={busy} aria-invalid={field==='new-password'} aria-describedby={'profile-password-hint'+(field==='new-password'?' profile-new-password-error':'')}/><button className="admin-reveal" type="button" aria-controls="profile-new-password" aria-label={revealed?'Hide new password':'Show new password'} aria-pressed={revealed} disabled={busy} onClick={()=>setRevealed(v=>!v)}>{revealed?<EyeSlashIcon/>:<EyeIcon/>}</button></div><PasswordRequirements id="profile-password-hint" checks={checks} accountChecks/>{fieldError('new-password')}</div>
+    <div className="admin-field"><label htmlFor="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" name="confirm-password" type="password" autoComplete="new-password" maxLength={1024} required disabled={busy} aria-invalid={field==='confirm-password'} aria-describedby={'profile-password-hint'+(field==='confirm-password'?' profile-confirm-password-error':'')}/>{fieldError('confirm-password')}</div>
     {error&&!field&&<p className="account-error" role="alert">{error}</p>}
     <div className="account-form-actions"><button type="button" className="admin-secondary" disabled={busy} onClick={()=>{clear();close()}}>Cancel</button><button type="submit" className="admin-primary" disabled={busy}>{busy?'Changing password…':'Change password'}</button></div>
   </form>

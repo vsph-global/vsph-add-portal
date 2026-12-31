@@ -1,6 +1,6 @@
 /* First-paint appearance only: one non-sensitive browser preference. */
 (function () {
-  var mode = 'system';
+  var mode = 'light';
   try {
     var saved = localStorage.getItem('vsph-portal-theme');
     if (saved === 'light' || saved === 'dark' || saved === 'system') mode = saved;

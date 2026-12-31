@@ -38,8 +38,6 @@ async function askPassword(email) {
       throw new OperatorInputError("The password must be at least 15 characters long.");
     if (password.length>1024)
       throw new OperatorInputError("The password must be at most 1024 characters long.");
-    if (new Set(password).size<8)
-      throw new OperatorInputError("The password must contain at least 8 distinct characters.");
     if (password.toLowerCase().includes(email.split("@")[0]))
       throw new OperatorInputError("The password must not contain the part of your email before @.");
     return hashPassword(password);

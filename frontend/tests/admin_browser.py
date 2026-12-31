@@ -334,7 +334,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     u.get_by_label('New password',exact=True).fill(password)
                     u.get_by_label('Confirm new password',exact=True).fill(password)
                     u.get_by_role('button',name='Change password',exact=True).click()
-                change(temp,'weak');u.get_by_text('Use 15–1,024 characters with at least 8 different characters.',exact=True).wait_for()
+                change(temp,'weak');u.get_by_text('Use at least 15 characters.',exact=True).wait_for()
                 change('wrong-synthetic-current',new);u.get_by_text('That current password is incorrect. Try again.',exact=True).wait_for()
                 change(temp,new);u.wait_for_url(origin+'/login');u.get_by_text('Password changed. Sign in with your new password.',exact=True).wait_for();secret_absent(u)
                 # Fresh login in visible UI; old password denied then real new one accepted.

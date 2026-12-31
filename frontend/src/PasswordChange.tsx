@@ -3,12 +3,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { EyeIcon } from '@phosphor-icons/react/Eye'
 import { EyeSlashIcon } from '@phosphor-icons/react/EyeSlash'
 import type { AuthenticatedSession, SignInResult } from './portal-api'
+import PasswordRequirements,{MIN_PASSWORD_LENGTH,MAX_PASSWORD_LENGTH,passwordChecks} from './PasswordRequirements'
 import './admin.css'
 
-const PASSWORD_HINT = 'Use 15–1,024 characters, including at least 8 different characters. Do not include the part of your email before @.'
-
 export function passwordProblem(password: string, current: string, email: string): string | null {
-  if (Array.from(password).length < 15 || password.length > 1024 || new Set(password).size < 8) return 'Use 15–1,024 characters with at least 8 different characters.'
+  if (Array.from(password).length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`
+  if (password.length > MAX_PASSWORD_LENGTH) return `Use no more than ${MAX_PASSWORD_LENGTH.toLocaleString('en-US')} characters.`
   const local = email.split('@')[0].toLowerCase()
   if (local && password.toLowerCase().includes(local)) return 'Choose a password that does not contain the part of your email before @.'
   if (password === current) return 'Choose a different password from your current password.'
@@ -72,9 +72,9 @@ export default function PasswordChange({session,onChange,onLogout,refreshSession
         <div className="admin-field"><label htmlFor="new-password">New password</label>
           <div className="admin-password-input"><input ref={newField} id="new-password" name="new-password" type={reveal?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={1024} aria-invalid={errorField==='new'} aria-describedby={errorField==='new'?'password-requirements new-password-error':'password-requirements'} value={next} onChange={e=>{setNext(e.target.value);setError(null);setErrorField(null)}} required disabled={Boolean(busy)} />
           <button type="button" className="admin-reveal" aria-label={reveal?'Hide new password':'Show new password'} aria-pressed={reveal} aria-controls="new-password" disabled={Boolean(busy)} onClick={()=>setReveal(value=>!value)}>{reveal?<EyeSlashIcon aria-hidden="true"/>:<EyeIcon aria-hidden="true"/>}</button></div>
-          <p className="admin-help" id="password-requirements">{PASSWORD_HINT}</p>{errorField==='new' && error && <p className="admin-error" id="new-password-error" role="alert">{error}</p>}
+          <PasswordRequirements id="password-requirements" checks={passwordChecks(next,confirm,current,session.user.email)} accountChecks/>{errorField==='new' && error && <p className="admin-error" id="new-password-error" role="alert">{error}</p>}
         </div>
-        <div className="admin-field"><label htmlFor="confirm-new-password">Confirm new password</label><input ref={confirmField} id="confirm-new-password" name="confirm-new-password" type="password" autoComplete="new-password" maxLength={1024} aria-invalid={errorField==='confirm'} aria-describedby={errorField==='confirm'?'confirm-password-error':undefined} value={confirm} onChange={e=>{setConfirm(e.target.value);setError(null);setErrorField(null)}} required disabled={Boolean(busy)} />{errorField==='confirm' && error && <p className="admin-error" id="confirm-password-error" role="alert">{error}</p>}</div>
+        <div className="admin-field"><label htmlFor="confirm-new-password">Confirm new password</label><input ref={confirmField} id="confirm-new-password" name="confirm-new-password" type="password" autoComplete="new-password" maxLength={1024} aria-invalid={errorField==='confirm'} aria-describedby={'password-requirements'+(errorField==='confirm'?' confirm-password-error':'')} value={confirm} onChange={e=>{setConfirm(e.target.value);setError(null);setErrorField(null)}} required disabled={Boolean(busy)} />{errorField==='confirm' && error && <p className="admin-error" id="confirm-password-error" role="alert">{error}</p>}</div>
         {error && !errorField && <p className="admin-error" role="alert">{error}</p>}
         <div className="portal-password-actions"><button className="admin-primary" type="submit" disabled={Boolean(busy)}>{busy==='change'?'Changing password…':'Change password'}</button>
           <button className="admin-secondary" type="button" onClick={()=>void logout()} disabled={Boolean(busy)}>{busy==='logout'?'Logging out…':'Logout'}</button></div>

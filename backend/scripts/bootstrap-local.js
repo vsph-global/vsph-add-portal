@@ -24,7 +24,7 @@ function readBootstrap(env) {
     throw new BootstrapInputError("Configure a valid local PORTAL_BOOTSTRAP_EMAIL.");
   const password=env.PORTAL_BOOTSTRAP_PASSWORD;
   if(!strongPassword(password,email))
-    throw new BootstrapInputError("Set a private PORTAL_BOOTSTRAP_PASSWORD of at least 15 characters, 8 distinct characters, not containing the email local part.");
+    throw new BootstrapInputError("Set a private PORTAL_BOOTSTRAP_PASSWORD of at least 15 characters, not containing the email local part.");
   return {email,password};
 }
 

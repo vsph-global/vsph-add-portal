@@ -19,6 +19,27 @@ def profile_setup_smoke(context, page, origin, owner_id, restore_name=True):
     assert identity.evaluate("el => getComputedStyle(el).color === getComputedStyle(document.querySelector('.account-photo-copy h3')).color")
     assert page.get_by_role("button",name="Upload photo",exact=True).is_disabled()
     assert page.get_by_role("button",name="Change email",exact=True).is_disabled()
+    # Checks use transient booleans, and cancel / reveal must not submit.
+    writes=[]
+    def note(request):
+        if request.method=="POST" and request.url.endswith("/auth/change-password"):writes.append(request.url)
+    page.on("request",note)
+    page.get_by_role("button",name="Change password",exact=True).click()
+    form_password=page.locator("#password-edit-section")
+    form_password.get_by_label("Current password",exact=True).fill("synthetic-current-password")
+    new_password=form_password.get_by_label("New password",exact=True)
+    confirm_password=form_password.get_by_label("Confirm new password",exact=True)
+    new_password.fill("ab"*8);confirm_password.fill("ab"*7)
+    assert form_password.locator('[data-rule="length"]').get_attribute("data-met")=="true"
+    assert form_password.locator('[data-rule="match"]').get_attribute("data-met")=="false"
+    confirm_password.fill("ab"*8)
+    assert form_password.locator(".password-requirements-meter [data-active=true]").count()==4
+    form_password.get_by_role("button",name="Show new password").click()
+    assert new_password.get_attribute("type")=="text"
+    form_password.get_by_role("button",name="Hide new password").click()
+    form_password.get_by_role("button",name="Cancel",exact=True).click()
+    assert not writes
+    page.remove_listener("request",note)
     # Exercise local validation only. Override discovery, never send mail.
     def enabled_mail_session(route):
         route.fulfill(json={**original, "email_enabled": True})
@@ -94,7 +115,19 @@ def profile_setup_smoke(context, page, origin, owner_id, restore_name=True):
     page.wait_for_function("document.documentElement.dataset.theme==='dark'")
     page.emulate_media(color_scheme="light")
     page.wait_for_function("document.documentElement.dataset.theme==='light'")
-    assert page.evaluate("localStorage.getItem('vsph-portal-theme')") is None
+    assert page.evaluate("localStorage.getItem('vsph-portal-theme')") == "system"
+    page.emulate_media(color_scheme="dark")
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("radio",name="System",exact=True).wait_for()
+    assert page.get_by_role("radio",name="System",exact=True).is_checked()
+    assert page.evaluate("document.documentElement.dataset.theme")=="dark"
+    page.get_by_role("radio",name="Light",exact=True).check()
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("radio",name="Light",exact=True).wait_for()
+    assert page.get_by_role("radio",name="Light",exact=True).is_checked()
+    assert page.evaluate("document.documentElement.dataset.theme")=="light"
+    assert page.evaluate("localStorage.getItem('vsph-portal-theme')")=="light"
+    page.emulate_media(color_scheme="light")
     for key in ("crm","lms"):
         response=context.request.get(api+"/apps/"+key+"/launch-contexts")
         assert response.status==200

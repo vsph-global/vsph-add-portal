@@ -1,5 +1,5 @@
 import { portalAsset } from "./portal-routes"
-import { useRef, useState, type FocusEvent, type FormEvent } from 'react'
+import { useRef, useState, type FocusEvent, type FormEvent, type ReactNode } from 'react'
 import type { SignInCredentials, SignInResult } from './portal-api'
 import BounceCheckbox from './BounceCheckbox'
 
@@ -17,11 +17,11 @@ function Icon({ name, className }: { name: keyof typeof icons; className?: strin
 }
 
 
-function Intro() {
+function Intro({copy="Sign in to access the VSPH apps assigned to your account."}:{copy?:string}) {
   return <aside className="portal-intro" aria-labelledby="intro-heading">
     <div className="intro-content">
       <h1 id="intro-heading">Your work,<br />{' '}in one <em>place.</em></h1>
-      <p className="intro-copy">Sign in to access the VSPH apps assigned to your account.</p>
+      <p className="intro-copy">{copy}</p>
     </div>
     <div className="intro-artwork" aria-hidden="true">
       <img src={portalAsset("/branding/portal-abstract.webp")} alt="" width="800" height="380" decoding="async" />
@@ -169,17 +169,17 @@ function SignInForm({ checking, connectionError, notice, onRetry, onSignIn,onFor
   </div>
 }
 
-export default function App(props: LoginProps) {
+export function PortalAuthShell({headingId,children,introCopy}:{headingId:string;children:ReactNode;introCopy?:string}) {
   return <main className="portal">
-    <Intro />
-    <section className="signin-panel" aria-labelledby="signin-heading">
+    <Intro copy={introCopy}/>
+    <section className="signin-panel" aria-labelledby={headingId}>
       <header className="panel-header">
         <div className="brand">
           <img src={portalAsset("/branding/vsph-logo.svg")} alt="VSPH" width="124" height="48" />
         </div>
       </header>
 
-      <SignInForm {...props} />
+      {children}
 
       <footer className="panel-footer">
         <span>Copyright © 2027 VSPH Global, all rights reserved.</span>
@@ -188,3 +188,5 @@ export default function App(props: LoginProps) {
     </section>
   </main>
 }
+
+export default function App(props:LoginProps){return <PortalAuthShell headingId="signin-heading"><SignInForm {...props}/></PortalAuthShell>}

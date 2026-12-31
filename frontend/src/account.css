@@ -57,3 +57,17 @@
   overflow-wrap:anywhere;
 }
 .account-panel form { min-inline-size:0; }
+
+/* Same branded authentication shell and form proportions as Sign in. */
+.portal-email-content { padding-block:26px; }
+.portal-email-content .signin-heading { margin-bottom:24px; }
+.portal-email-content .account-inline-form { border-top:0;padding-top:0;margin-top:0;gap:16px; }
+.portal-email-content .admin-field { margin-bottom:0; }
+.portal-email-content .admin-field input { min-height:56px;--round-radius:10px;border-radius:var(--round-radius); }
+.portal-email-content .admin-password-input .admin-reveal { top:6px;right:6px; }
+.portal-email-content .portal-password-actions { justify-content:center;text-align:center; }
+.portal-email-content .account-status,.portal-email-content .account-error { margin-top:12px;padding:10px 14px;border-radius:9px;background:var(--tint); }
+.portal-email-content .account-error { color:var(--error); }
+.portal-email-content .account-inline-form>p { margin:0;color:var(--muted);font-size:14px;line-height:1.45; }
+@supports(corner-shape:squircle){.portal-email-content .admin-field input{corner-shape:squircle;border-radius:calc(var(--round-radius)*1.840896415);}}
+@media(max-width:660px){.portal-email-content{padding-block:32px}.portal-email-content .signin-heading{margin-bottom:22px}}

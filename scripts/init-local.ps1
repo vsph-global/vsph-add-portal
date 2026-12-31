@@ -21,7 +21,7 @@ function New-PrivateHex([int]$ByteCount) {
     return ([System.BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
 }
 Write-Host "Choose a local superadmin password for $Email."
-Write-Host 'Use at least 15 characters, at least 8 distinct characters, and avoid your email before @.'
+Write-Host 'Use at least 15 characters. Avoid your email before @.'
 Write-Host 'For predictable Compose .env parsing, avoid apostrophes, backslashes and control characters.'
 $secure = Read-Host 'Password' -AsSecureString
 $secureAgain = Read-Host 'Confirm password' -AsSecureString
@@ -34,10 +34,8 @@ try {
     $confirmation = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptrAgain)
     if ($password -cne $confirmation) { throw 'Passwords did not match; no file was created.' }
     $localPart = $Email.Split('@')[0]
-    $unique = [System.Collections.Generic.HashSet[char]]::new()
-    foreach ($char in $password.ToCharArray()) { [void]$unique.Add($char) }
     # Reject UTF-16 surrogate/control chars and dotenv-sensitive quotes/slashes.
-    if ($password.Length -lt 15 -or $password.Length -gt 1024 -or $unique.Count -lt 8 -or
+    if ($password.Length -lt 15 -or $password.Length -gt 1024 -or
         $password.ToLowerInvariant().Contains($localPart) -or $password -match "['\\\p{C}]") {
         throw 'Password does not meet the local bootstrap requirements; no file was created.'
     }

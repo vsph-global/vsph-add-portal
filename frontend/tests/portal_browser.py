@@ -63,7 +63,7 @@ def email_pending_labels(browser, origin):
         ("reset-password", "Reset password", "Resetting password…"),
         ("confirm-email", "Confirm email", "Confirming email…"),
     ):
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width":1440,"height":900}, color_scheme="dark")
         held = []
 
         def intercept(request):
@@ -79,7 +79,56 @@ def email_pending_labels(browser, origin):
 
         page.route("**/*", intercept)
         fragment = "" if route == "forgot-password" else "#token=" + "a" * 64
-        page.goto(f"{origin}/auth/{route}{fragment}")
+        url=f"{origin}/auth/{route}{fragment}"
+        page.goto(url)
+        if route in ("invite","reset-password"):
+            page.get_by_role("button",name=idle,exact=True).wait_for()
+            assert page.locator(".portal-intro").bounding_box()["x"] < page.locator(".signin-panel").bounding_box()["x"]
+            page.wait_for_function("document.querySelector('.intro-artwork img').naturalWidth>0")
+            assert page.evaluate("document.documentElement.dataset.theme")== "light"
+            assert "#token=" not in page.url
+            new_field=page.get_by_label("New password",exact=True)
+            confirm=page.get_by_label("Confirm new password",exact=True)
+            assert new_field.get_attribute("type")=="password"
+            assert new_field.get_attribute("autocomplete")==confirm.get_attribute("autocomplete")=="new-password"
+            new_field.fill("short")
+            assert page.locator('[data-rule="length"]').get_attribute("data-met")=="false"
+            chosen="ab"*8
+            new_field.fill(chosen);confirm.fill("ab"*7)
+            assert page.locator('[data-rule="length"]').get_attribute("data-met")=="true"
+            assert page.locator('[data-rule="match"]').get_attribute("data-met")=="false"
+            assert page.locator(".password-requirements-meter [data-active=true]").count()==2
+            confirm.fill(chosen)
+            assert page.locator('[data-rule="match"]').get_attribute("data-met")=="true"
+            assert page.locator(".password-requirements-meter [data-active=true]").count()==4
+            page.get_by_role("button",name="Show password",exact=True).click()
+            assert new_field.get_attribute("type")=="text"
+            page.get_by_role("button",name="Hide password",exact=True).click()
+            assert new_field.get_attribute("type")=="password"
+            assert not held
+            assert page.evaluate("(p)=>!JSON.stringify([localStorage,sessionStorage]).includes(p)",chosen)
+            # Capture the actual shared auth layout with synthetic masked data.
+            shots=os.environ.get("PORTAL_SCREENSHOTS_DIR")
+            if shots and route=="invite":
+                path=Path(shots);path.mkdir(exist_ok=True)
+                page.screenshot(path=str(path/"invite-password-desktop.png"),animations="disabled",full_page=True)
+            page.set_viewport_size({"width":390,"height":844})
+            assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+1")
+            assert not page.locator(".intro-artwork").is_visible()
+            if shots and route=="invite":page.screenshot(path=str(Path(shots)/"invite-password-mobile.png"),animations="disabled",full_page=True)
+            page.set_viewport_size({"width":1440,"height":900})
+            # Actual visibility handler clears typed secrets and only rechecks
+            # the anonymous session; neither navigation nor reveal submits.
+            page.evaluate("""()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));}""")
+            assert new_field.input_value()==confirm.input_value()==""
+            assert page.locator(".password-requirements-meter [data-active=true]").count()==0
+            page.evaluate("""()=>{delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));}""")
+            page.get_by_role("button",name=idle,exact=True).wait_for()
+            assert not held
+            page.get_by_role("button",name="Back to sign-in").click()
+            page.wait_for_url(origin+"/login")
+            assert not held
+            page.goto(url)
         if route == "forgot-password":
             page.get_by_label("Email").fill("fixture@example.invalid")
         else:
@@ -90,6 +139,7 @@ def email_pending_labels(browser, origin):
         page.get_by_role("button", name=idle, exact=True).click()
         assert page.get_by_role("button", name=pending, exact=True).is_disabled()
         assert page.locator("form").get_attribute("aria-busy") == "true"
+        assert len(held)==1
         for request in held:
             request.abort()
         page.close()
@@ -980,16 +1030,21 @@ def main():
                     assert page.locator("aside").bounding_box()["y"] < page.locator(".signin-panel").bounding_box()["y"]
                 if screenshots and width == 390:
                     page.screenshot(path=str(output / "portal-login-mobile.png"), animations="disabled", full_page=True)
-            # Signed-out first paint follows the system dark preference without
-            # persisting a value or changing the approved light login captures.
+            # A new user defaults to Light even on an OS in dark mode.
+            # Explicit saved System continues to follow that OS preference.
             dark = browser.new_context(viewport={"width":1600,"height":1066}, color_scheme="dark", reduced_motion="reduce")
             dark_page = dark.new_page()
             dark_page.on("pageerror", lambda error: errors.append(str(error)))
             dark_page.route("**/*", intercept)
             dark_page.goto(origin+"/login",wait_until="networkidle")
             dark_page.get_by_role("button",name="Sign in",exact=True).wait_for()
-            assert dark_page.evaluate("document.documentElement.dataset.theme")=="dark"
+            assert dark_page.evaluate("document.documentElement.dataset.theme")=="light"
             assert dark_page.evaluate("localStorage.getItem('vsph-portal-theme')") is None
+            dark_page.evaluate("localStorage.setItem('vsph-portal-theme','system')")
+            dark_page.reload(wait_until="networkidle")
+            dark_page.get_by_role("button",name="Sign in",exact=True).wait_for()
+            assert dark_page.evaluate("document.documentElement.dataset.theme")=="dark"
+            assert dark_page.evaluate("document.documentElement.dataset.themeMode")=="system"
             assert dark_page.locator("#email").evaluate("e=>getComputedStyle(e,'::placeholder').color")=="rgb(169, 189, 212)"
             assert "vsph-logo-dark.svg" in dark_page.locator('img[src="/branding/vsph-logo.svg"]').first.evaluate("e=>getComputedStyle(e).content")
             if screenshots:
