@@ -65,6 +65,8 @@ def email_pending_labels(browser, origin):
     ):
         page = browser.new_page(viewport={"width":1440,"height":900}, color_scheme="dark")
         held = []
+        writes = []
+        page.on("request", lambda request: writes.append(request.url) if request.method == "POST" else None)
 
         def intercept(request):
             if not request.request.url.startswith(origin + "/"):
@@ -105,7 +107,7 @@ def email_pending_labels(browser, origin):
             assert new_field.get_attribute("type")=="text"
             page.get_by_role("button",name="Hide password",exact=True).click()
             assert new_field.get_attribute("type")=="password"
-            assert not held
+            assert not writes
             assert page.evaluate("(p)=>!JSON.stringify([localStorage,sessionStorage]).includes(p)",chosen)
             # Capture the actual shared auth layout with synthetic masked data.
             shots=os.environ.get("PORTAL_SCREENSHOTS_DIR")
@@ -124,10 +126,10 @@ def email_pending_labels(browser, origin):
             assert page.locator(".password-requirements-meter [data-active=true]").count()==0
             page.evaluate("""()=>{delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));}""")
             page.get_by_role("button",name=idle,exact=True).wait_for()
-            assert not held
+            assert not writes
             page.get_by_role("button",name="Back to sign-in").click()
             page.wait_for_url(origin+"/login")
-            assert not held
+            assert not writes
             page.goto(url)
         if route == "forgot-password":
             page.get_by_label("Email").fill("fixture@example.invalid")
@@ -136,10 +138,13 @@ def email_pending_labels(browser, origin):
             page.get_by_label(label, exact=True).fill("DemoFixtureUnlisted123!")
             if route != "confirm-email":
                 page.get_by_label("Confirm new password").fill("DemoFixtureUnlisted123!")
-        page.get_by_role("button", name=idle, exact=True).click()
+        # A pending render can precede Playwright dispatching the network event.
+        # Await the actual POST rather than reading the asynchronous route list.
+        with page.expect_request(lambda request: request.method == "POST" and request.url.startswith(origin + "/")):
+            page.get_by_role("button", name=idle, exact=True).click()
         assert page.get_by_role("button", name=pending, exact=True).is_disabled()
         assert page.locator("form").get_attribute("aria-busy") == "true"
-        assert len(held)==1
+        assert len(writes)==1, f"Expected one explicit POST for {route}"
         for request in held:
             request.abort()
         page.close()
