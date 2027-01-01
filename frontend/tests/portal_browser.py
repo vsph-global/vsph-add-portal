@@ -119,8 +119,8 @@ def email_pending_labels(browser, origin):
             assert not page.locator(".intro-artwork").is_visible()
             if shots and route=="invite":page.screenshot(path=str(Path(shots)/"invite-password-mobile.png"),animations="disabled",full_page=True)
             page.set_viewport_size({"width":1440,"height":900})
-            # Actual visibility handler clears typed secrets and only rechecks
-            # the anonymous session; neither navigation nor reveal submits.
+            # Actual visibility handler clears typed secrets; neither navigation
+            # nor reveal submits.
             page.evaluate("""()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));}""")
             assert new_field.input_value()==confirm.input_value()==""
             assert page.locator(".password-requirements-meter [data-active=true]").count()==0
@@ -470,6 +470,9 @@ def main():
             assert len(document_requests) == before_submit
             assert not any(c["name"] == "local-vsph-portal-session" for c in context.cookies())
 
+            def assert_no_auth_storage():
+                assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+
             def login_as(name, *, retain=False):
                 page.get_by_label("Email").fill(name + "@example.invalid")
                 page.get_by_label("Password", exact=True).fill(fixture_password)
@@ -482,7 +485,7 @@ def main():
                 assert not page.locator(".dashboard-header").count()
                 assert context.request.get(origin + "/portal-api/session").json()["user"]["email"] == f"{name}@example.invalid"
                 assert not page.get_by_label("Password", exact=True).count()
-                assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+                assert_no_auth_storage()
                 session_cookie = next(c for c in context.cookies() if c["name"] == "local-vsph-portal-session")
                 assert session_cookie["httpOnly"] and session_cookie["sameSite"] == "Strict" and session_cookie["path"] == "/portal-api/"
                 assert (session_cookie["expires"] > time.time()) if retain else (session_cookie["expires"] == -1)
@@ -495,7 +498,7 @@ def main():
                 assert not page.get_by_role("heading", name="Your apps").count()
                 assert context.request.get(origin + "/portal-api/session").json()["authenticated"] is False
                 assert not any(c["name"] == "local-vsph-portal-session" for c in context.cookies())
-                assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+                assert_no_auth_storage()
 
             login_as("portal-zero")
             page.get_by_text("No apps are available to this account. Contact your organization’s administrator if you need access.").wait_for()
@@ -545,20 +548,32 @@ def main():
             assert not page.locator(".dashboard-nav-applications").evaluate("el=>el.inert")
             assert page.locator(".dashboard-account-name").inner_text() == member_identity["email"]
             assert page.get_by_role("button", name="Account menu").get_attribute("aria-label") == "Account menu for " + member_identity["email"]
-            # Real Chromium visibility/bfcache handlers revalidate actual
-            # session, catalog and history. The same verified lease keeps only
-            # the desktop width preference; no app data bypasses the check.
-            def revalidate(event):
+            # Ordinary visibility changes preserve the rendered UI. A persisted
+            # page restore is a different lifecycle event and must revalidate
+            # session, catalog and history under the same verified lease.
+            def restore_cached_page():
                 with page.expect_response(lambda r: r.url == origin + "/portal-api/apps/frequent" and r.request.method == "GET"):
-                    page.evaluate(event)
+                    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
                 page.locator(".dashboard-content").wait_for()
-            revalidate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.locator(".dashboard-app-card").and_(page.get_by_role("button", name="Open VSPH LMS", exact=True)).wait_for()
+
+            def switch_tab():
+                page.evaluate("""
+                    () => {
+                        Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+                        document.dispatchEvent(new Event('visibilitychange'));
+                        Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+                        document.dispatchEvent(new Event('visibilitychange'));
+                        delete document.visibilityState;
+                    }
+                """)
+            switch_tab()
             page.get_by_role("button", name="Collapse sidebar").wait_for()
             assert page.locator(".dashboard-shell").get_attribute("data-collapsed") == "false"
-            revalidate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+            restore_cached_page()
             page.get_by_role("button", name="Collapse sidebar").wait_for()
             page.get_by_role("button", name="Collapse sidebar").click()
-            revalidate("document.dispatchEvent(new Event('visibilitychange'))")
+            switch_tab()
             page.get_by_role("button", name="Expand sidebar").wait_for()
             page.keyboard.press("Control+k")
             search = page.get_by_role("searchbox", name="Search apps")
@@ -666,7 +681,9 @@ def main():
             token = context.request.get(origin + "/portal-api/session").json()["csrf_token"]
             renewed = context.request.post(origin + "/portal-api/auth/login", headers={"Origin": origin, "X-CSRFToken": token}, data={"email": "portal-member@example.invalid", "password": fixture_password, "remember_me": False})
             assert renewed.status == 200 and renewed.json()["csrf_token"] != token
-            revalidate("document.dispatchEvent(new Event('visibilitychange'))")
+            # A raw fixture API login does not publish a browser event. Use a
+            # persisted restore to force verification of the server-issued lease.
+            restore_cached_page()
             page.get_by_role("button", name="Expand sidebar").wait_for()
             page.get_by_role("button", name="Expand sidebar").click()
             # Simulate a different principal in another same-origin tab.
@@ -674,7 +691,7 @@ def main():
             switched = context.request.post(origin + "/portal-api/auth/login", headers={"Origin": origin, "X-CSRFToken": token}, data={"email": "portal-owner@example.invalid", "password": fixture_password, "remember_me": False})
             assert switched.status == 200
             page.bring_to_front()
-            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
             apps.get_by_role("button", name="Open VSPH CRM", exact=True).wait_for()
             activity.get_by_text("Apps you open through this portal will appear here.").wait_for()
             assert page.locator(".dashboard-shell").get_attribute("data-collapsed") == "true"
@@ -971,10 +988,9 @@ def main():
                     page.get_by_role("button", name="Expand sidebar").click()
                     page.get_by_role("dialog", name="Portal navigation").wait_for()
                     assert page.locator("#dashboard-main").evaluate("el=>el.inert")
-                    revalidate("document.dispatchEvent(new Event('visibilitychange'))")
-                    page.get_by_role("button", name="Expand sidebar").wait_for()
-                    assert not page.get_by_role("dialog", name="Portal navigation").count()
-                    page.get_by_role("button", name="Expand sidebar").click()
+                    switch_tab()
+                    assert page.get_by_role("dialog", name="Portal navigation").is_visible()
+                    assert page.locator("#dashboard-main").evaluate("el=>el.inert")
                     page.get_by_role("link", name="Recent", exact=True).click()
                     page.wait_for_url(origin + "/recent")
                     page.get_by_role("button", name="Expand sidebar").wait_for()

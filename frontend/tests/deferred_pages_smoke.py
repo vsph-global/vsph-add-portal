@@ -67,7 +67,7 @@ def main():
 
         # Demote the principal while the route's code is in flight.
         role = "user"
-        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
         expect(page).to_have_url(ORIGIN + "/dashboard")
         request, asset = deferred.pop()
         request.fulfill(path=str(asset), content_type="application/javascript")

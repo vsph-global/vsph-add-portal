@@ -345,14 +345,25 @@ with tempfile.TemporaryDirectory() as tmp:
                 u.goto(origin+'/admin/users/'+str(usr['id']),wait_until='domcontentloaded');u.wait_for_url(origin+'/dashboard');assert not u.get_by_role('button',name='Administration').count()
                 u.goto(origin+'/admin/access',wait_until='domcontentloaded');u.wait_for_url(origin+'/dashboard')
                 print('PASS actual force-change, invalid old credentials, valid new login, normal admin denial',flush=True)
-                # Revoke/disable: explicit grant direct path plus server-side user session check.
+                # Revoke/disable: a stale card is not an access grant. No tab
+                # refresh is required to enforce authorization on the next launch.
+                stale_card=u.get_by_role('region',name='Your apps').get_by_role('button',name='Open Synthetic Reporting')
+                stale_card.wait_for()
                 open_page('/admin/users','Users')
                 q.get_by_role('button',name='Edit '+email,exact=True).click()
                 q.wait_for_url(origin+'/admin/users/'+str(usr['id']))
                 q.get_by_role('region',name='Account access').wait_for()
                 q.get_by_role('button',name='Revoke Synthetic Reporting through Synthetic Learning Team').click()
                 d=dialog();submit(d,'Revoke grant');d.wait_for(state='hidden');q.get_by_text('No organization-scoped app grants.',exact=True).wait_for()
-                u.reload(wait_until='domcontentloaded');u.get_by_text('No apps are available to this account.',exact=False).wait_for()
+                u.bring_to_front()
+                assert stale_card.is_visible()
+                with u.expect_response(lambda r:r.url==api+'/apps/synthetic-reports/launch-contexts') as denied:
+                    stale_card.click()
+                assert denied.value.status==404
+                u.get_by_text('No apps are available to this account.',exact=False).wait_for()
+                assert user.request.get(api+'/session').json()['authenticated'] is True
+                assert u.url==origin+'/dashboard'
+                q.bring_to_front()
                 q.get_by_label('App',exact=True).select_option('synthetic-reports');q.get_by_role('button',name='Grant direct access',exact=True).click();q.get_by_text('Direct access granted.',exact=True).wait_for()
                 u.reload(wait_until='domcontentloaded');u.get_by_role('region',name='Your apps').get_by_role('button',name='Open Synthetic Reporting').wait_for()
                 open_page('/admin/applications','Applications');q.get_by_role('button',name='Edit Synthetic Reporting').click();q.wait_for_url(origin+'/admin/applications/synthetic-reports')

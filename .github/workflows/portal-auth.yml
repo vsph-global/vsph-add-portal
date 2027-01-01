@@ -59,7 +59,7 @@ jobs:
         run: |
           npm ci
           npm run build
-          node --test tests/record-routes.test.mjs
+          node --test tests/record-routes.test.mjs tests/session-events.test.mjs
           node --test ../deployment/worker.test.mjs
       - name: Install browser test dependencies
         run: |
@@ -68,6 +68,7 @@ jobs:
           (cd frontend/tests && python -m unittest test_browser_process.py test_admin_browser_guard.py)
           python -m playwright install --with-deps chromium
           python frontend/tests/deferred_pages_smoke.py
+          python frontend/tests/session_visibility_smoke.py
       - name: Actual browser using real portal backend
         shell: bash
         run: |

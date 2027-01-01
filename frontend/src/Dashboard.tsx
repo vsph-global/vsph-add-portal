@@ -148,8 +148,8 @@ function AccountMenu({ userId, displayName, disabled, profile, logout }: { userI
   </div>
 }
 
-function AppSearch({ query, setQuery, matches, catalogKind, busy, showAll, launch, field, retry, searchModifier }: {
-  query: string; setQuery: (value: string) => void; matches: PortalApp[]; catalogKind: Catalog['kind']; busy: boolean; showAll: () => void; launch: (key: string) => void; field: RefObject<HTMLInputElement | null>; retry: () => void; searchModifier: 'Ctrl' | '⌘'
+function AppSearch({ query, setQuery, matches, catalogKind, busy, launchBusy, showAll, launch, field, retry, searchModifier }: {
+  query: string; setQuery: (value: string) => void; matches: PortalApp[]; catalogKind: Catalog['kind']; busy: boolean; launchBusy: boolean; showAll: () => void; launch: (key: string) => void; field: RefObject<HTMLInputElement | null>; retry: () => void; searchModifier: 'Ctrl' | '⌘'
 }) {
   const [open, setOpen] = useState(false)
   const hasQuery = query.length > 0
@@ -168,7 +168,7 @@ function AppSearch({ query, setQuery, matches, catalogKind, busy, showAll, launc
     <span className="dashboard-sr-only" role="status" aria-live="polite" aria-atomic="true">{searchStatus}</span>
     {visible && <div id="app-search-results" className="dashboard-popover dashboard-search-results" aria-label="Search results">
       {catalogKind === 'loading' ? <p>Loading your apps…</p> : catalogKind === 'error' ? <div className="dashboard-search-recovery"><p>Couldn’t load your apps.</p><button type="button" onClick={retry}>Reload apps</button></div> : matches.length === 0 ? <p>No matching apps.</p> : <ul>{matches.map(app => <li key={app.key}>
-        <button type="button" disabled={busy} onClick={() => { setOpen(false); launch(app.key) }}><AppMark app={app} /><span>{app.name}</span><Icon name="arrow" /></button>
+        <button type="button" disabled={launchBusy} onClick={() => { setOpen(false); launch(app.key) }}><AppMark app={app} /><span>{app.name}</span><Icon name="arrow" /></button>
       </li>)}</ul>}
     </div>}
   </form>
@@ -208,12 +208,27 @@ function Welcome({ go }: { go: () => void }) {
   </section>
 }
 
-export default function Dashboard({ session, route, onNavigate, refreshSession, sessionNotice, desktopCollapsed, onDesktopCollapsed,onSaveName,onChangePassword,onEmailChange }: {
+export default function Dashboard({ session, route, onNavigate, refreshSession, sessionNotice, desktopCollapsed, onDesktopCollapsed,onSaveName,onChangePassword,onEmailChange,onLogoutConfirmed }: {
   session: AuthenticatedSession; route: DashboardRoute; onNavigate: (route: DashboardRoute) => void;
-  refreshSession: (message?: string) => void; sessionNotice: string | null; desktopCollapsed: boolean; onDesktopCollapsed: (collapsed: boolean) => void;onSaveName:(name:string)=>Promise<SignInResult>;onChangePassword:(current:string,next:string)=>Promise<SignInResult>;onEmailChange:(email:string,password:string)=>Promise<SignInResult>
+  refreshSession: (message?: string) => void; sessionNotice: string | null; desktopCollapsed: boolean; onDesktopCollapsed: (collapsed: boolean) => void;onSaveName:(name:string)=>Promise<SignInResult>;onChangePassword:(current:string,next:string)=>Promise<SignInResult>;onEmailChange:(email:string,password:string)=>Promise<SignInResult>;onLogoutConfirmed:()=>void
 }) {
   const [catalog, setCatalog] = useState<Catalog>({ kind: 'loading' })
   const [revision, setRevision] = useState(0)
+  const catalogController = useRef<AbortController | null>(null)
+  const [catalogRefresh, setCatalogRefresh] = useState<'idle'|'refreshing'|'failed'>('idle')
+  const catalogRefreshRef = useRef<typeof catalogRefresh>('idle')
+  const updateCatalogRefresh = useCallback((state:typeof catalogRefresh)=>{
+    catalogRefreshRef.current=state
+    setCatalogRefresh(state)
+  }, [])
+  const activeSession = useRef<AuthenticatedSession | null>(null)
+  useLayoutEffect(() => {
+    activeSession.current = session
+    return () => {
+      activeSession.current = null
+      catalogController.current?.abort()
+    }
+  }, [session])
   const [notice, setNotice] = useState<string | null>(sessionNotice)
   const [busy, setBusy] = useState<string | null>(null)
   const action = useRef<string | null>(null)
@@ -239,9 +254,17 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
   const [focusRevision, setFocusRevision] = useState(0)
   const previousFocusRevision = useRef(0)
 
-  const reload = useCallback(() => { setCatalog({ kind: 'loading' }); setRevision(value => value + 1) }, [])
+  const reload = useCallback(() => {
+    // Keep the existing same-account catalog while fetching its replacement.
+    // A superseded request must not publish obsolete grants.
+    catalogController.current?.abort()
+    updateCatalogRefresh('refreshing')
+    setCatalog(previous => previous.kind === 'ready' ? previous : { kind: 'loading' })
+    setRevision(value => value + 1)
+  }, [updateCatalogRefresh])
   useEffect(() => {
     const controller = new AbortController()
+    catalogController.current = controller
     void (async () => {
       const apps = await getApps(session.user.id, controller.signal)
       let history: HistoryState
@@ -251,35 +274,36 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
         const names = new Map(apps.map(app => [app.key, app.name]))
         history = { kind: 'ready', apps: data.filter(app => names.has(app.key)).map(app => ({ ...app, name: names.get(app.key)! })) }
       } catch (error) {
-        if (isExpired(error) || error instanceof PortalActorMismatchError || controller.signal.aborted) throw error
+        if (isExpired(error) || error instanceof PortalApiError && error.status===403 || error instanceof PortalActorMismatchError || controller.signal.aborted) throw error
         history = { kind: 'error' }
       }
       const current = await getSession(controller.signal)
       if (controller.signal.aborted) return
       if (!samePrincipal(session, current)) { refreshSession(); return }
       setCatalog({ kind: 'ready', apps, history })
+      updateCatalogRefresh('idle')
     })().catch(async error => {
       if (controller.signal.aborted) return
-      setCatalog({ kind: 'error' })
-      if (isExpired(error)) refreshSession()
-      else if (error instanceof PortalActorMismatchError) {
+      if (isExpired(error) || error instanceof PortalApiError && error.status===403) {
+        setCatalog({ kind: 'error' })
+        refreshSession()
+      } else if (error instanceof PortalActorMismatchError) {
+        setCatalog({ kind: 'error' })
         // Do not display another account's response or retry in a loop.
         // If the live session changed, refresh under the new verified principal.
         try {
           const current = await getSession(controller.signal)
           if (!controller.signal.aborted && !samePrincipal(session, current)) refreshSession()
         } catch { /* The existing retry action remains available. */ }
+      } else {
+        // A transport failure alone is not sign-out. Keep last verified cards
+        // (including any denied-key removal), but block launches until retry.
+        setCatalog(previous => previous.kind==='ready'?previous:{kind:'error'})
       }
+      if(!controller.signal.aborted)updateCatalogRefresh('failed')
     })
     return () => controller.abort()
-  }, [revision, refreshSession, session])
-  useEffect(() => {
-    function onVisibility() { if (document.visibilityState === 'visible' && !action.current) refreshSession() }
-    function onPageShow(event: PageTransitionEvent) { if (event.persisted && !action.current) refreshSession() }
-    document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pageshow', onPageShow)
-    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pageshow', onPageShow) }
-  }, [refreshSession])
+  }, [revision, refreshSession, session, updateCatalogRefresh])
   useEffect(() => {
     if (previousRoute.current !== route || previousFocusRevision.current !== focusRevision) {
       content.current?.focus({ preventScroll: true })
@@ -354,18 +378,21 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
     setFocusRevision(value => value + 1)
   }
   async function launch(key: string,chosen?:number) {
-    if (action.current || catalog.kind !== 'ready' || !catalog.apps.some(app => app.key === key)) return
+    if (catalogRefreshRef.current!=='idle' || action.current || catalog.kind !== 'ready' || !catalog.apps.some(app => app.key === key)) return
     const epoch=launchEpoch.current
     if(chosen===undefined)launchTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null
     action.current = key;setBusy(key);setNotice(null);setLaunchChoice(null)
-    const stillCurrent=()=>launchEpoch.current===epoch&&document.visibilityState==='visible'
+    const active=()=>activeSession.current===session
+    const stillCurrent=()=>active()&&launchEpoch.current===epoch&&document.visibilityState==='visible'
+    function invalidated(){if(active())refreshSession()}
+    let submittedContext=false
     try {
       let current=await getSession()
-      if(!samePrincipal(session,current)){refreshSession();return}
+      if(!samePrincipal(session,current)){invalidated();return}
       if(!stillCurrent())return
       const contexts=await getLaunchContexts(key,current.user.id)
       current=await getSession()
-      if(!samePrincipal(session,current)){refreshSession();return}
+      if(!samePrincipal(session,current)){invalidated();return}
       if(!stillCurrent())return
       let organizationId:number|undefined
       if(contexts.mode==='sso'){
@@ -380,22 +407,38 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
         }else organizationId=contexts.contexts[0].organization_id
       }else if(chosen!==undefined){setNotice('This app’s connection changed. Try again.');return}
       if(!stillCurrent())return
+      submittedContext=organizationId!==undefined
       const url=await launchApp(key,current.csrf_token,organizationId)
       const confirmed=await getSession()
-      if(!samePrincipal(session,confirmed)){refreshSession();return}
+      if(!samePrincipal(session,confirmed)){invalidated();return}
       if(stillCurrent())window.location.assign(url)
     }catch(error){
-      if(isExpired(error)||(error instanceof PortalApiError&&error.status===403)||error instanceof PortalActorMismatchError)refreshSession()
-      else if(stillCurrent()){
-        setNotice(error instanceof PortalApiError&&error.code==='sso_mapping_required'?'No organization connection is available for this app. Contact your organization’s administrator.':error instanceof PortalApiError&&error.code==='sso_context_required'?'This app now requires an organization choice. Try again.':error instanceof PortalApiError&&error.status===404?'This app is no longer available to your account.':'Couldn’t open the app. Try again.');reload()
+      if(isExpired(error)||(error instanceof PortalApiError&&error.status===403)||error instanceof PortalActorMismatchError)invalidated()
+      else if(active()&&error instanceof PortalApiError&&error.status===404){
+        // A denied grant (or outdated SSO organization binding) is not logout.
+        // Withdraw only the denied result until fresh policy confirms availability.
+        setCatalog(previous=>previous.kind!=='ready'?previous:{
+          ...previous,apps:previous.apps.filter(app=>app.key!==key),
+          history:previous.history.kind==='ready'?{kind:'ready',apps:previous.history.apps.filter(app=>app.key!==key)}:previous.history,
+        })
+        if(stillCurrent())setNotice(submittedContext?'This app or organization connection is no longer available. Try again.':'This app is no longer available to your account.')
+        reload()
+      }else if(stillCurrent()){
+        setNotice(error instanceof PortalApiError&&error.code==='sso_mapping_required'?'No organization connection is available for this app. Contact your organization’s administrator.':error instanceof PortalApiError&&error.code==='sso_context_required'?'This app now requires an organization choice. Try again.':'Couldn’t open the app. Try again.');reload()
       }
     }finally{action.current=null;setBusy(null)}
   }
   async function logout() {
     if (action.current) return
+    catalogController.current?.abort()
     action.current = 'logout'; setBusy('logout'); setNotice(null); setCatalog({ kind: 'loading' }); setQuery('')
-    try { await signOut(session.csrf_token); refreshSession() }
+    try {
+      await signOut(session.csrf_token)
+      // A confirmed logout may change browser cookies even if this view was abandoned.
+      onLogoutConfirmed()
+    }
     catch (error) {
+      if(activeSession.current!==session)return
       if (isExpired(error)) refreshSession()
       else if (error instanceof PortalApiError && error.status === 403) refreshSession('Couldn’t verify logout. Try again.')
       else { setNotice('Couldn’t log out. Try again.'); reload() }
@@ -407,19 +450,20 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
   const history = catalog.kind === 'ready' && busy !== 'logout' ? catalog.history : null
   const recent = history?.kind === 'ready' ? [...history.apps].sort((a,b) => Date.parse(b.last_visited_at) - Date.parse(a.last_visited_at) || a.key.localeCompare(b.key)) : []
   const isBusy = busy !== null||launchChoice!==null
+  const launchBusy=isBusy||catalogRefresh!=='idle'
   const launchStatus = busy && busy !== 'logout' ? `Opening ${authorized.find(app => app.key === busy)?.name ?? 'app'}…` : ''
   function historyBody(items: FrequentApp[]) {
     if (catalog.kind === 'error') return <div className="dashboard-empty" role="alert">Couldn’t load your activity. <button className="text-action" type="button" onClick={reload}>Reload activity</button></div>
     if (!history || catalog.kind !== 'ready') return <p className="dashboard-empty" role="status">Loading your activity…</p>
     if (history.kind === 'error') return <div className="dashboard-empty" role="alert">Couldn’t load your activity. <button className="text-action" type="button" onClick={reload}>Reload activity</button></div>
     if (!items.length) return <p className="dashboard-empty">Apps you open through this portal will appear here.</p>
-    return <div className="dashboard-history-grid">{items.map(app => <HistoryCard key={app.key} app={app} busy={isBusy} launch={key => void launch(key)} />)}</div>
+    return <div className="dashboard-history-grid">{items.map(app => <HistoryCard key={app.key} app={app} busy={launchBusy} launch={key => void launch(key)} />)}</div>
   }
   function appBody(items: PortalApp[], searched = false) {
     if (catalog.kind === 'loading') return <p className="dashboard-empty" role="status">Loading your apps…</p>
     if (catalog.kind === 'error') return <div className="dashboard-empty" role="alert">Couldn’t load your apps. <button className="text-action" type="button" onClick={reload}>Reload apps</button></div>
     if (!items.length) return <p className="dashboard-empty">{searched ? 'No matching apps.' : 'No apps are available to this account. Contact your organization’s administrator if you need access.'}</p>
-    return <div className="dashboard-app-grid">{items.map(app => <AppCard key={app.key} app={app} busy={isBusy} active={busy === app.key} launch={key => void launch(key)} />)}</div>
+    return <div className="dashboard-app-grid">{items.map(app => <AppCard key={app.key} app={app} busy={launchBusy} active={busy === app.key} launch={key => void launch(key)} />)}</div>
   }
 
   return <div className="dashboard-shell" data-collapsed={isCollapsed} data-narrow={narrow}>
@@ -437,7 +481,7 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
       <div className="dashboard-search-slot">
         {isCollapsed
           ? <button className="dashboard-icon-button dashboard-rail-search" type="button" title={`Search apps (${applePlatform ? 'Command' : 'Ctrl'}+K)`} aria-label="Search apps" disabled={isBusy} onClick={openSearch}><Icon name="search" /></button>
-          : <AppSearch query={query} setQuery={setQuery} matches={matches} catalogKind={catalog.kind} busy={isBusy} showAll={() => go('/apps', true)} launch={key => void launch(key)} field={searchInput} retry={reload} searchModifier={searchModifier} />}
+          : <AppSearch query={query} setQuery={setQuery} matches={matches} catalogKind={catalog.kind} busy={isBusy} launchBusy={launchBusy} showAll={() => go('/apps', true)} launch={key => void launch(key)} field={searchInput} retry={reload} searchModifier={searchModifier} />}
       </div>
       <nav className="dashboard-nav-scroll" aria-label="Main navigation">
         <div className="dashboard-nav-appgroup dashboard-general-group"><p className="dashboard-nav-heading dashboard-general-heading"><span className="dashboard-heading-label">General</span><span className="dashboard-general-divider" aria-hidden="true" /></p><ul className="dashboard-nav-group">{navigation.map(item => {
@@ -455,13 +499,14 @@ export default function Dashboard({ session, route, onNavigate, refreshSession, 
         {session.user.role==='superadmin'&&<li><a href={portalHref(AUDIT_LOG_PATH)} className="dashboard-nav-row" aria-current={route===AUDIT_LOG_PATH?'page':undefined} aria-label="Audit log" title={isCollapsed?'Audit log':undefined} onClick={event=>localNavigation(event,()=>go(AUDIT_LOG_PATH))}><Icon name="audit" active={route===AUDIT_LOG_PATH}/><span className="dashboard-nav-label">Audit log</span></a></li>}
         </ul></div>
         {authorized.length > 0 && <div className="dashboard-nav-applications" inert={isCollapsed} aria-hidden={isCollapsed || undefined}><div className="dashboard-nav-appgroup dashboard-applications-inner"><p className="dashboard-nav-heading">Applications</p><ul className="dashboard-nav-group">{authorized.map(app => <li key={app.key}>
-          <button type="button" className="dashboard-nav-row dashboard-nav-app" disabled={isBusy} aria-label={`Open ${app.name}`} title={isCollapsed ? app.name : undefined} onClick={() => void launch(app.key)}><AppMark app={app} /><span className="dashboard-nav-label">{app.name}</span><Icon name="chevron" className="dashboard-nav-trailing" /></button>
+          <button type="button" className="dashboard-nav-row dashboard-nav-app" disabled={launchBusy} aria-label={`Open ${app.name}`} title={isCollapsed ? app.name : undefined} onClick={() => void launch(app.key)}><AppMark app={app} /><span className="dashboard-nav-label">{app.name}</span><Icon name="chevron" className="dashboard-nav-trailing" /></button>
         </li>)}</ul></div></div>}
       </nav>
       <footer className="dashboard-sidebar-footer"><AccountMenu userId={session.user.id} displayName={session.user.display_name ?? session.user.email} disabled={isBusy} profile={() => go('/profile')} logout={() => void logout()} /></footer>
     </aside>
     <main id="dashboard-main" className="dashboard-content" ref={content} tabIndex={-1} inert={narrow && mobileOpen}>
       {notice && <p className="dashboard-notice" role="alert">{notice}</p>}
+      {catalogRefresh==='failed'&&catalog.kind==='ready'&&<p className="dashboard-notice" role="alert">Couldn’t refresh your apps. <button className="text-action" type="button" onClick={reload}>Reload apps</button></p>}
       {busy === 'logout' && <p role="status">Logging out…</p>}
       {busy !== 'logout' && (route === '/dashboard' ? <>
         <Welcome go={() => go('/apps')} />
