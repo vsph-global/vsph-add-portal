@@ -69,6 +69,7 @@ jobs:
           python -m playwright install --with-deps chromium
           python frontend/tests/deferred_pages_smoke.py
           python frontend/tests/session_visibility_smoke.py
+          python frontend/tests/invitation_default_smoke.py
       - name: Actual browser using real portal backend
         shell: bash
         run: |

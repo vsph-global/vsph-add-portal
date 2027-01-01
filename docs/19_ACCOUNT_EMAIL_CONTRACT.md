@@ -4,7 +4,7 @@
 
 ## Local versus configured email
 
-Keep the current `.env`, portal superadmin account and MariaDB data volume; after selecting the reviewed revision, use `docker compose up --build -d`. The additive account-action table holds only hashed links; it has no legacy backfill and does not change existing users/passwords/grants/sessions at migration. The manual local temporary-password creation flow remains available, including one-time on-screen disclosure and required password change. No default credentials, fake email sends or email on organization creation. New users receive no product grant from an invitation or account activation.
+Keep the current `.env`, portal superadmin account and MariaDB data volume; after selecting the reviewed revision, use `docker compose up --build -d`. The additive account-action table holds only hashed links; it has no legacy backfill and does not change existing users/passwords/grants/sessions at migration. The manual local temporary-password creation flow remains available, including one-time on-screen disclosure and required password change. In the creation form, invitation email is preselected when the verified session advertises email support; only submitting “Create and invite” requests delivery. The manual option is explicit when email is available, and the only option when it is disabled or unavailable. No default credentials, fake email sends or email on organization creation. New users receive no product grant from an invitation or account activation.
 
 Server-side settings:
 
