@@ -169,7 +169,9 @@ function RoleTags({selected,setSelected,disabled,error}: {selected:PortalRole|nu
 type CreationValues = {name:string;key:string;description:string;launch_path:string;email:string;display_name:string}
 function EntityCreate({kind,busy,error,close,run,emailEnabled}: {kind:EntityForm['kind'];busy:boolean;error:string|null;close:()=>void;run:RunAction;emailEnabled:boolean}) {
   const [values,setValues]=useState<CreationValues>({name:'',key:'',description:'',launch_path:'',email:'',display_name:''})
-  const [role,setRole]=useState<PortalRole|null>('user'),[step,setStep]=useState(0),[direction,setDirection]=useState(1),[sendInvite,setSendInvite]=useState(false)
+  const [role,setRole]=useState<PortalRole|null>('user'),[step,setStep]=useState(0),[direction,setDirection]=useState(1),[sendInviteChoice,setSendInvite]=useState<boolean|null>(null)
+  // Default to the configured secure invitation; manual credentials require an explicit choice.
+  const sendInvite=emailEnabled&&(sendInviteChoice??true)
   const [errors,setErrors]=useState<Record<string,string>>({})
   const stepBody=useRef<HTMLDivElement>(null), formRef=useRef<HTMLFormElement>(null),moved=useRef(false)
   const steps=kind==='application'?['App details','Entry path']:kind==='user'?['Account details','Portal role']:['Organization details']
@@ -234,7 +236,7 @@ function EntityCreate({kind,busy,error,close,run,emailEnabled}: {kind:EntityForm
         {field('display_name','Display name',{required:true})}
       </>:<>
         <RoleTags selected={role} setSelected={value=>{setRole(value);setErrors(previous=>({...previous,role:''}))}} disabled={busy} error={errors.role}/>
-        {emailEnabled?<fieldset className="admin-invite-options"><legend>Account setup</legend><label className="theme-option" data-current={!sendInvite}><input type="radio" name="account-delivery" checked={!sendInvite} onChange={()=>setSendInvite(false)} disabled={busy}/>Temporary password</label><label className="theme-option" data-current={sendInvite}><input type="radio" name="account-delivery" checked={sendInvite} onChange={()=>setSendInvite(true)} disabled={busy}/>Send invitation email</label><p className="admin-help">{sendInvite?'Request a secure invitation link for this email address. The account holder will set their own password.':'A temporary password is shown once. The account holder must change it.'}</p></fieldset>:<p className="admin-help admin-create-credential-note">A temporary password is generated. The account holder must change it. No email is sent.</p>}
+        {emailEnabled?<fieldset className="admin-invite-options"><legend>Account setup</legend><label className="theme-option" data-current={sendInvite}><input type="radio" name="account-delivery" checked={sendInvite} onChange={()=>setSendInvite(true)} disabled={busy}/>Send invitation email</label><label className="theme-option" data-current={!sendInvite}><input type="radio" name="account-delivery" checked={!sendInvite} onChange={()=>setSendInvite(false)} disabled={busy}/>Temporary password</label><p className="admin-help">{sendInvite?'Create and invite sends a secure setup link to this email address. The account holder sets their own password.':'A temporary password is shown once. The account holder must change it. No email is sent.'}</p></fieldset>:<p className="admin-help admin-create-credential-note">A temporary password is generated. The account holder must change it. No email is sent.</p>}
       </>}
     </div></fieldset>
     {error&&<p className="admin-error" role="alert">{error}</p>}
