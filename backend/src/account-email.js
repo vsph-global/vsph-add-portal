@@ -45,7 +45,8 @@ export function accountLink(origin,purpose,token,namespace="") {
 // First-party source: vsph-global/vsph-lms @ 4783781c, lms_core/email_utils.py
 // render_resend_password_reset_email; CRM source vsph-global/crm-vsph @
 // 0d316b56, backend/src/lib/email-templates.js. Exact shared table, navy header,
-// logo, typography, button, fallback link and footer. Only portal copy changes.
+// typography, button, fallback link and footer. The original white artwork is
+// bundled under the Portal-owned static namespace, independent of CRM/LMS.
 export function accountEmail(config,{purpose,token,recipientEmail}) {
   if(!validMailbox(recipientEmail)||!validMailbox(config.from))throw new Error("Invalid email mailbox.");
   const c=copy[purpose];
@@ -57,7 +58,7 @@ export function accountEmail(config,{purpose,token,recipientEmail}) {
 <body style="margin:0;padding:0;background:#ffffff;color:#334155;font-family:Arial,Helvetica,sans-serif">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;background:#ffffff">
 <tr><td bgcolor="#001B44" style="background:#001B44;padding:30px 20px;text-align:center">
-<img src="https://app.vsph.in/vsph-logo-email.png" alt="VSPH" width="200" style="display:block;width:200px;max-width:100%;height:auto;border:0;margin:0 auto;color:#ffffff;font:700 22px Arial,Helvetica,sans-serif">
+<img src="https://app.vsph.in/portal/branding/vsph-logo-white.png" alt="VSPH" width="200" style="display:block;width:200px;max-width:100%;height:auto;border:0;margin:0 auto;color:#ffffff;font:700 22px Arial,Helvetica,sans-serif">
 <p style="color:#ffffff;margin:10px 0 0;font:600 14px/1.5 Arial,Helvetica,sans-serif">App Portal</p>
 </td></tr>
 <tr><td style="padding:28px 24px;font:16px/1.65 Arial,Helvetica,sans-serif;overflow-wrap:anywhere;word-break:break-word">
