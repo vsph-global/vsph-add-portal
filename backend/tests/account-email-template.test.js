@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {request as httpRequest} from "node:http";
 import {test} from "node:test";
-import {accountEmail} from "../src/account-email.js";
+import {accountEmail,accountNotice,accountMailer,sendResend,queueAccountNotices} from "../src/account-email.js";
 import {serverConfig} from "../src/config.js";
 import {createApp} from "../src/server.js";
 import {handle} from "../../deployment/worker.mjs";
@@ -95,4 +95,68 @@ test("public logo is the approved unchanged white PNG and travels only through P
   } finally {
     await new Promise(resolve=>server.close(resolve));
   }
+});
+
+test("completed-action notices share the brand shell, use only the portal home and escape labels",()=>{
+  const config={origin:site,namespace:"/portal",from:"noreply@example.invalid"};
+  const recipientEmail="previous@example.invalid";
+  for(const purpose of ["password_changed","password_reset","email_changed","membership_added",
+    "membership_removed","grant_added","grant_removed"]){
+    const message=accountNotice(config,{purpose,recipientEmail,appName:"CRM <b>",
+      organizationName:"Synthetic & Learning",token:"secret-fixture",newEmail:"new@example.invalid"});
+    assert.deepEqual(message.to,[recipientEmail]);
+    assert.ok(message.html.includes(logoUrl));
+    assert.equal((message.html.match(/bgcolor="#001B44"/g)||[]).length,2);
+    assert.deepEqual([...new Set([...message.html.matchAll(/href="([^"]+)"/g)].map(m=>m[1]))].sort(),
+      ["https://app.vsph.in/","https://vsph.in/"]);
+    assert.ok(!JSON.stringify(message).includes("secret-fixture"));
+    assert.ok(!JSON.stringify(message).includes("new@example.invalid"));
+    if(purpose.startsWith("grant_")){
+      assert.match(message.html,/CRM &lt;b&gt;/);
+      assert.match(message.html,/Synthetic &amp; Learning/);
+      assert.ok(!message.html.includes("CRM <b>"));
+    }
+  }
+  assert.throws(()=>accountNotice({...config,origin:"https://evil.invalid/path"},{purpose:"password_changed",recipientEmail}));
+  assert.throws(()=>accountNotice(config,{purpose:"invite",recipientEmail}));
+});
+
+test("separate completed events with identical content have distinct provider idempotency keys",async()=>{
+  const config={local:true,email:{enabled:true,origin:site,from:"noreply@example.invalid"}};
+  const deliveries=[];
+  const mailer=accountMailer(config,async(message,eventId)=>deliveries.push({message,eventId}));
+  const notice={purpose:"password_changed",recipientEmail:"fixture@example.invalid"};
+  assert.equal(await mailer.notify(notice),"accepted");
+  assert.equal(await mailer.notify(notice),"accepted");
+  assert.deepEqual(deliveries[0].message,deliveries[1].message);
+  assert.notEqual(deliveries[0].eventId,deliveries[1].eventId);
+  const keys=[];
+  const fetcher=async(_url,options)=>{
+    keys.push(options.headers["Idempotency-Key"]);
+    return {ok:true,json:async()=>({id:"12345678-1234-1234-1234-123456789abc"})};
+  };
+  for(const delivery of [deliveries[0],deliveries[0],deliveries[1]]){
+    await sendResend(delivery.message,"synthetic-no-network",fetcher,delivery.eventId);
+  }
+  assert.equal(keys[0],keys[1]);assert.notEqual(keys[0],keys[2]);
+});
+
+test("queued notices recheck the intended active mailbox; old-email alerts remain deliberately addressed to the prior account",async()=>{
+  const recipientEmail="old@example.invalid",events=[];
+  const db={user:{findUnique:async({where:{id}})=>({
+    1:{active:true,email:"new@example.invalid"},2:{active:false,email:recipientEmail},
+    3:{active:true,email:recipientEmail}
+  }[id])}};
+  const mailer={enabled:true,notify:async notice=>{events.push(notice);if(notice.userId===3)throw Error("fixture refusal");}};
+  queueAccountNotices(db,mailer,[
+    {purpose:"grant_added",userId:1,recipientEmail},
+    {purpose:"password_changed",userId:2,recipientEmail},
+    {purpose:"grant_removed",userId:3,recipientEmail},
+    {purpose:"email_changed",recipientEmail}
+  ]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(events.map(n=>n.purpose),["grant_removed","email_changed"]);
+  queueAccountNotices(db,{...mailer,enabled:false},[{purpose:"email_changed",recipientEmail}]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(events.length,2);
 });

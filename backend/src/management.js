@@ -2,7 +2,7 @@ import {issueUndo,resolveUndo} from "./status-undo.js";
 import express from "express";
 import {randomBytes} from "node:crypto";
 import {issueAccountLink} from "./account-actions.js";
-import {validMailbox} from "./account-email.js";
+import {validMailbox,queueAccountNotices} from "./account-email.js";
 import {reserve} from "./rate.js";
 import {normalizeEmail,validEmail,hashPassword} from "./security.js";
 import {isBuiltin,validKey,validNewAppKey,validCustomLaunchPath,launchPathFor} from "./registry.js";
@@ -19,7 +19,8 @@ const invalid=()=>fail(400,"invalid_request");
 const missing=()=>fail(404,"not_found");
 const conflict=()=>fail(409,"conflict");
 const done=(body,status=200,events=[])=>({status,body,events});
-const empty=(events=[])=>done(null,204,events);
+const empty=(events=[],notices=[])=>({...done(null,204,events),notices});
+const noticeFor=(user,purpose,details)=>({purpose,userId:user.id,recipientEmail:user.email,...details});
 const timestamps={createdAt:true,updatedAt:true};
 const userSelect={id:true,email:true,displayName:true,role:true,active:true,mustChangePassword:true,sessionVersion:true,...timestamps};
 const appSelect={key:true,name:true,description:true,launchPath:true,enabled:true,...timestamps};
@@ -199,7 +200,7 @@ async function membership(tx,actor,req,add){
     enabledOrg(o);activeUser(u);
     if(await tx.organizationMembership.findUnique({where:{organizationId_userId:pair}}))return empty();
     await tx.organizationMembership.create({data:pair});
-    return empty([auditEvent("membership.added",t)]);
+    return empty([auditEvent("membership.added",t)],[noticeFor(u,"membership_added",{organizationName:o.name})]);
   }
   // Membership deletion implicitly revokes only its scoped grants. Capture the
   // actual dependent keys before the FK cascade, in this same transaction.
@@ -208,7 +209,8 @@ async function membership(tx,actor,req,add){
   if(!deleted.count)return empty();
   await revokeSsoBindings(tx,{organizationId,userId});
   return empty([auditEvent("membership.removed",t),
-    ...scoped.map(g=>auditEvent("scoped_grant.removed",scopedTarget(o,u,{key:g.appKey}),[{field:"cascade_membership"}]))]);
+    ...scoped.map(g=>auditEvent("scoped_grant.removed",scopedTarget(o,u,{key:g.appKey}),[{field:"cascade_membership"}]))],
+    [noticeFor(u,"membership_removed",{organizationName:o.name})]);
 }
 async function organizationApp(tx,actor,req,add){
   const organizationId=id(req.params.orgId),appKey=key(req.params.appKey);
@@ -227,7 +229,8 @@ async function organizationApp(tx,actor,req,add){
   if(!deleted.count)return empty();
   await revokeSsoBindings(tx,{organizationId,appKey});
   return empty([auditEvent("organization_application.removed",t),
-    ...scoped.map(g=>auditEvent("scoped_grant.removed",scopedTarget(o,g.membership.user,a),[{field:"cascade_availability"}]))]);
+    ...scoped.map(g=>auditEvent("scoped_grant.removed",scopedTarget(o,g.membership.user,a),[{field:"cascade_availability"}]))],
+    scoped.map(g=>noticeFor(g.membership.user,"grant_removed",{appName:a.name,organizationName:o.name})));
 }
 async function directGrant(tx,actor,req,add){
   const userId=id(req.params.userId),appKey=key(req.params.appKey);
@@ -238,11 +241,11 @@ async function directGrant(tx,actor,req,add){
     activeUser(u);usableApp(a);
     if(await tx.grant.findUnique({where:{userId_appKey:pair}}))return empty();
     await tx.grant.create({data:pair});
-    return empty([auditEvent("direct_grant.added",t)]);
+    return empty([auditEvent("direct_grant.added",t)],[noticeFor(u,"grant_added",{appName:a.name})]);
   }
   const deleted=(await tx.grant.deleteMany({where:pair})).count;
   if(deleted)await revokeSsoBindings(tx,{userId,appKey});
-  return empty(deleted?[auditEvent("direct_grant.removed",t)]:[]);
+  return empty(deleted?[auditEvent("direct_grant.removed",t)]:[],deleted?[noticeFor(u,"grant_removed",{appName:a.name})]:[]);
 }
 async function organizationGrant(tx,actor,req,add){
   const organizationId=id(req.params.orgId),userId=id(req.params.userId),appKey=key(req.params.appKey);
@@ -255,11 +258,11 @@ async function organizationGrant(tx,actor,req,add){
        !await tx.organizationApplication.findUnique({where:{organizationId_appKey:{organizationId,appKey}}}))conflict();
     if(await tx.organizationGrant.findUnique({where:{organizationId_userId_appKey:triple}}))return empty();
     await tx.organizationGrant.create({data:triple});
-    return empty([auditEvent("scoped_grant.added",t)]);
+    return empty([auditEvent("scoped_grant.added",t)],[noticeFor(u,"grant_added",{appName:a.name,organizationName:o.name})]);
   }
   const deleted=(await tx.organizationGrant.deleteMany({where:triple})).count;
   if(deleted)await revokeSsoBindings(tx,{organizationId,userId,appKey});
-  return empty(deleted?[auditEvent("scoped_grant.removed",t)]:[]);
+  return empty(deleted?[auditEvent("scoped_grant.removed",t)]:[],deleted?[noticeFor(u,"grant_removed",{appName:a.name,organizationName:o.name})]:[]);
 }
 
 // Bulk status is a single authorized unit of work, never a browser-side
@@ -386,6 +389,7 @@ export function registerManagement(app,db,principal,csrfRequired,mailer={enabled
       const invitation_status=await mailer.deliver(result.delivery);
       return res.status(result.status).json({...result.body,invitation_status});
     }
+    queueAccountNotices(db,mailer,result.notices);
     return result.status===204?res.status(204).end():res.status(result.status).json(result.body);
   };
   const jsonType=(req,res,next)=>req.is("application/json")?next():res.status(415).json({code:"invalid_request"});

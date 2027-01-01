@@ -2,7 +2,7 @@ import express from "express";
 import { hashPassword, keyed, normalizeEmail, randomToken, validToken, verifyPassword } from "./security.js";
 import { reserve } from "./rate.js";
 import { serializable, sessionUser, plainText, strongPassword } from "./management-policy.js";
-import { validMailbox } from "./account-email.js";
+import { validMailbox,queueAccountNotices } from "./account-email.js";
 
 const ttl=Object.freeze({invite:24*60*60*1000,reset:30*60*1000,email_change:30*60*1000});
 const digestFor=(secret,purpose,token)=>keyed(secret,`portal-account-action:${purpose}`,token);
@@ -150,15 +150,20 @@ export function registerAccountActions(app,db,config,principal,csrfRequired,clea
         }});
         await tx.session.deleteMany({where:{userId:current.userId}});
         await clearAccountLinks(tx,current.userId);
-        return "changed";
+        // The prior address receives the email-change alert. Do not expose the
+        // replacement mailbox; password reset notices stay with the current actor.
+        const notice=changingEmail?{purpose:"email_changed",recipientEmail:current.currentEmail}:
+          purpose==="reset"?{purpose:"password_reset",userId:current.userId,recipientEmail:current.currentEmail}:null;
+        return {changed:true,notice};
       },serializable);
     }catch(error){
       if(error?.code==="P2002")return sendError(res,409,"conflict");
       if(error?.code==="P2034")return sendError(res,409,"conflict");
       throw error;
     }
-    if(result!=="changed")return sendError(res,result==="conflict"?409:400,result);
+    if(!result.changed)return sendError(res,result==="conflict"?409:400,result);
     clearCookies(res);
+    if(result.notice)queueAccountNotices(db,mailer,[result.notice]);
     return res.status(204).end();
   };}
   post("/auth/password-reset",redeem("reset"));

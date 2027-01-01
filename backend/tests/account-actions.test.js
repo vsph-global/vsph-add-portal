@@ -135,10 +135,14 @@ test("reset request has same public result, no mail for unknown/inactive, actual
   assert.equal((await other.post("/auth/password-reset",{token,new_password:replacement})).data.code,"invalid_link");
   assert.equal((await guest.post("/auth/password-reset",{token,new_password:replacement},{requestOrigin:"https://untrusted.invalid"})).status,403);
   const concurrent=new Client();await concurrent.request("/session");
+  failTransport=true; // A completion notice cannot roll back a successful reset.
   const results=await Promise.all([guest.post("/auth/password-reset",{token,new_password:replacement}),concurrent.post("/auth/password-reset",{token,new_password:replacement})]);
   assert.equal(results.filter(r=>r.status===204).length,1);assert.equal(await db.accountActionToken.count({where:{userId:user.id}}),0);
   assert.equal((await existing.request("/session")).data.authenticated,false);
   assert.equal((await existing.login(user.email,original)).status,401);assert.equal((await guest.login(user.email,replacement)).status,200);
+  const notice=await waitMail(2);
+  assertNotice(notice,user.email,/password reset completed/i,[token,original,replacement]);
+  await pause(100);assert.equal(outbox.length,2); // exactly one successful redemption
 });
 
 test("expired/inactive/version-changed links deny without credential mutation, public rate and CSRF gated",async()=>{
@@ -175,4 +179,128 @@ test("profile is actor-bound and verified email change needs current password wi
   assert.equal((await guest.post("/auth/email-change-confirm",{token,current_password:original})).status,400);
   assert.equal((await client.login(user.email)).status,401);
   const logged=await client.login(next);assert.equal(logged.status,200);assert.equal(logged.data.user.id,user.id);assert.equal(logged.data.user.display_name,"Test Name");
+  const notice=await waitMail(2);
+  assertNotice(notice,user.email,/email address changed/i,[next,token,original]);
+  await pause(100);assert.equal(outbox.length,2);
+});
+
+function assertNotice(message,recipient,subject,forbidden=[]){
+  assert.deepEqual(message.to,[recipient]);
+  assert.match(message.subject,subject);
+  assert.match(message.html,/#001B44/);
+  assert.match(message.html,/https:\/\/app\.vsph\.in\/portal\/branding\/vsph-logo-white\.png/);
+  for(const value of ["#token=",original,replacement,...forbidden]){
+    assert.ok(!JSON.stringify(message).includes(value));
+  }
+  assert.ok(message.html.includes(origin+"/")&&message.text.includes(origin+"/"));
+}
+
+test("actual password change alerts after commit; failed notice and disabled mail never block the change",async()=>{
+  const client=new Client();
+  assert.equal((await client.login(user.email)).status,200);
+  assert.equal((await client.post("/auth/change-password",{current_password:"wrong",new_password:replacement})).status,401);
+  assert.equal((await client.post("/auth/change-password",{current_password:original,new_password:original})).status,400);
+  await pause(50);assert.equal(outbox.length,0);
+  failTransport=true;
+  assert.equal((await client.post("/auth/change-password",{current_password:original,new_password:replacement})).status,204);
+  assertNotice(await waitMail(1),user.email,/password changed/i);
+  assert.equal((await client.request("/session")).data.authenticated,false);
+  const noMail=new Client(false);
+  assert.equal((await noMail.login(user.email,replacement)).status,200);
+  assert.equal((await noMail.post("/auth/change-password",{current_password:replacement,new_password:original})).status,204);
+  await pause(75);assert.equal(outbox.length,1);
+  assert.equal((await client.login(user.email,original)).status,200);
+});
+
+test("actual app and membership changes notify only their recipient and no-op or denied actions never notify",async()=>{
+  const admin=new Client(),learner=new Client();
+  assert.equal((await admin.login(owner.email)).status,200);
+  assert.equal((await learner.login(user.email)).status,200);
+  const direct=`/manage/users/${user.id}/grants/crm`;
+  const write=(client,path,method)=>client.request(path,{method});
+  assert.equal((await write(learner,direct,"PUT")).status,403);
+  await pause(30);assert.equal(outbox.length,0);
+  const org=(await admin.post("/manage/organizations",{key:"mail-fixture",name:"Synthetic & Learning"})).data.organization;
+  const member=`/manage/organizations/${org.id}/members/${user.id}`;
+  const available=`/manage/organizations/${org.id}/apps/crm`;
+  const scoped=member+"/apps/crm";
+  assert.equal((await write(admin,scoped,"PUT")).status,409);
+  const check=async(count,subject)=>{
+    const notice=await waitMail(count);
+    assertNotice(notice,user.email,subject,[owner.email]);
+    return notice;
+  };
+  // A provider error cannot alter the grant response or cause a failed audit.
+  failTransport=true;
+  assert.equal((await write(admin,direct,"PUT")).status,204);
+  assert.match((await check(1,/application permission granted/i)).text,/VSPH CRM/);
+  assert.equal(await db.grant.count({where:{userId:user.id,appKey:"crm"}}),1);
+  assert.equal((await write(admin,direct,"PUT")).status,204);
+  assert.equal((await write(admin,member,"PUT")).status,204);
+  const joined=await check(2,/organization membership added/i);
+  assert.match(joined.html,/Synthetic &amp; Learning/);
+  assert.match(joined.text,/membership alone does not grant/i);
+  assert.equal((await write(admin,member,"PUT")).status,204);
+  assert.equal((await write(admin,available,"PUT")).status,204);
+  assert.equal((await write(admin,scoped,"PUT")).status,204);
+  const scopedNotice=await check(3,/application permission granted/i);
+  assert.match(scopedNotice.text,/Synthetic & Learning/);
+  assert.equal((await write(admin,direct,"DELETE")).status,204);
+  const removed=await check(4,/application permission revoked/i);
+  assert.match(removed.text,/other permissions may still provide access/i);
+  assert.equal((await learner.request("/apps")).data.apps.some(app=>app.key==="crm"),true);
+  assert.equal((await write(admin,direct,"DELETE")).status,204);
+  assert.equal((await write(admin,available,"DELETE")).status,204);
+  assert.match((await check(5,/application permission revoked/i)).text,/Synthetic & Learning/);
+  assert.equal(await db.organizationGrant.count({where:{organizationId:org.id,userId:user.id}}),0);
+  assert.equal((await write(admin,available,"DELETE")).status,204);
+  assert.equal((await write(admin,available,"PUT")).status,204);
+  assert.equal((await write(admin,scoped,"PUT")).status,204);
+  await check(6,/application permission granted/i);
+  assert.equal((await write(admin,member,"DELETE")).status,204);
+  const left=await check(7,/organization membership removed/i);
+  assert.match(left.text,/organization-scoped application permissions/i);
+  assert.equal(await db.organizationGrant.count({where:{organizationId:org.id,userId:user.id}}),0);
+  assert.equal((await write(admin,member,"DELETE")).status,204);
+  const disabledAdmin=new Client(false);
+  assert.equal((await disabledAdmin.login(owner.email)).status,200);
+  assert.equal((await write(disabledAdmin,direct,"PUT")).status,204);
+  assert.equal((await write(disabledAdmin,direct,"DELETE")).status,204);
+  await pause(120);assert.equal(outbox.length,7);
+});
+
+test("organization availability removal alerts only active scoped grantees, once per affected recipient",async()=>{
+  const admin=new Client();
+  assert.equal((await admin.login(owner.email)).status,200);
+  const second=await db.user.create({data:{email:"scopedsecond@example.invalid",role:"user",passwordHash:user.passwordHash}});
+  const org=await db.organization.create({data:{key:"multi-notice",name:"Synthetic organization"}});
+  await db.organizationApplication.create({data:{organizationId:org.id,appKey:"crm"}});
+  for(const account of [owner,user,inactive,second]){
+    await db.organizationMembership.create({data:{organizationId:org.id,userId:account.id}});
+    if(account.id!==owner.id)await db.organizationGrant.create({data:{organizationId:org.id,userId:account.id,appKey:"crm"}});
+  }
+  const path=`/manage/organizations/${org.id}/apps/crm`;
+  assert.equal((await admin.request(path,{method:"DELETE"})).status,204);
+  await waitMail(2);
+  const expected=[user.email,second.email].sort();
+  assert.deepEqual(outbox.map(message=>message.to[0]).sort(),expected);
+  for(const message of outbox)assertNotice(message,message.to[0],/application permission revoked/i,[owner.email,inactive.email]);
+  assert.equal(await db.organizationGrant.count({where:{organizationId:org.id,appKey:"crm"}}),0);
+  assert.equal(await db.organizationMembership.count({where:{organizationId:org.id}}),4);
+  assert.equal((await admin.request(path,{method:"DELETE"})).status,204);
+  await pause(100);assert.equal(outbox.length,2);
+});
+
+test("previously issued reset and new-email links still complete without notices when mail is disabled",async()=>{
+  const enabled=new Client(),disabled=new Client(false);
+  assert.equal((await enabled.post("/auth/password-reset-request",{email:user.email})).status,202);
+  const resetToken=tokenFrom(await waitMail(1));
+  assert.equal((await disabled.post("/auth/password-reset",{token:resetToken,new_password:replacement})).status,204);
+  assert.equal((await enabled.login(user.email,replacement)).status,200);
+  const next="disablemailfixture@example.invalid";
+  assert.equal((await enabled.post("/profile/email-change-request",{new_email:next,current_password:replacement})).status,202);
+  const changeToken=tokenFrom(await waitMail(2));
+  assert.equal((await disabled.post("/auth/email-change-confirm",{token:changeToken,current_password:replacement})).status,204);
+  assert.equal((await disabled.login(next,replacement)).status,200);
+  await pause(100);assert.equal(outbox.length,2);
 });

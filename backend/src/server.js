@@ -8,7 +8,7 @@ import { serverConfig } from "./config.js";
 import { allowedApplications, frequentApplications, recordAuthorizedLaunch } from "./access.js";
 import { reserve } from "./rate.js";
 import { registerManagement } from "./management.js";
-import { accountMailer } from "./account-email.js";
+import { accountMailer,queueAccountNotices } from "./account-email.js";
 import { registerAccountActions,clearAccountLinks } from "./account-actions.js";
 import { sessionUser,strongPassword,serializable } from "./management-policy.js";
 import { verifyPortalSchema } from "./readiness.js";
@@ -181,11 +181,12 @@ export function createApp(db, config = serverConfig(), {emailTransport}={}) {
         await tx.user.update({where:{id:current.id},data:{passwordHash,mustChangePassword:false,sessionVersion:{increment:1},updatedAt:new Date()}});
         await tx.session.deleteMany({where:{userId:current.id}});
         await clearAccountLinks(tx,current.id);
-        return true;
+        return {purpose:"password_changed",userId:current.id,recipientEmail:current.email};
       },serializable);
       if(!changed)return error(res,401,"authentication_required");
       res.clearCookie(config.sessionName,options);
       res.clearCookie(config.csrfName,options);
+      queueAccountNotices(db,mailer,[changed]);
       return res.status(204).end();
     });
   // Actor-bound dashboard responses and live authorization resolve inside one
